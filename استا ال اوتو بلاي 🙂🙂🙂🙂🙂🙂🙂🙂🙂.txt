@@ -1,0 +1,3122 @@
+-- ASTA Halloween core  (cleaned from the OSAMA DUMPER output)
+-- Changes vs the dump:
+--   * removed the dumper leftovers (__asta_hw_kill(), error(...), stray "end")
+--   * line 455: game:IsLoaded() is now guarded (the dump died there: "attempt to call a boolean value")
+--   * the big UI block is wrapped in a function so the main chunk stays under the 200-local limit
+local INSTALL_AUTOEXEC = true   -- true: also write autoexec/Asta_Halloween_core.lua so it reloads on every launch (same as the original)
+
+local SRC = [==[local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+local ALLOWED_PLACES = {[11379739543] = true, [98752102030179] = true}
+local BRAND = "ASTA"
+local DISPLAY = {Console = "Console", Mobile = "Mobile", PC = "PC"}
+local ALERT_DIST = 20   -- أحمر
+local WARN_DIST  = 50   -- برتقالي
+local MAX_ENEMIES = 6
+
+-- ألوان الواجهة (أسود + ذهبي)
+local C = {
+  orange = Color3.fromRGB(212, 175, 55),
+  orange2 = Color3.fromRGB(240, 208, 128),
+  gold3 = Color3.fromRGB(138, 109, 38),
+  purple = Color3.fromRGB(212, 175, 55),
+  purple2 = Color3.fromRGB(28, 25, 19),
+  slime = Color3.fromRGB(104, 208, 150),
+  blood = Color3.fromRGB(176, 38, 50),
+  bg = Color3.fromRGB(13, 13, 16),
+  card = Color3.fromRGB(24, 24, 29),
+  off = Color3.fromRGB(52, 51, 56),
+  text = Color3.fromRGB(244, 240, 230),
+  dim = Color3.fromRGB(150, 146, 136),
+  ink = Color3.fromRGB(22, 17, 6),
+}
+
+-- لو السكربت شغال من قبل: يطفي النسخة القديمة أول
+if _G.__asta_hw_kill then pcall(_G.__asta_hw_kill); task.wait(0.7) end
+
+local function setTargetDevice(device)
+  if device == "Pc" or device == "pc" then device = "PC" end
+  if writefile then
+    pcall(writefile, "sys_cfg_v5_cache.bin", device)
+    pcall(writefile, "asta_device.txt", device)
+  end
+  _G.TargetDevice = device
+end
+local function getTargetDevice()
+  local d = _G.TargetDevice
+  if d == "Pc" or d == "pc" then d = "PC" end
+  if (d == nil or d == "") and type(isfile) == "function" and type(readfile) == "function" then
+    for _, fname in ipairs({"asta_device.txt", "sys_cfg_v5_cache.bin"}) do
+      local ok, v = pcall(function()
+        if isfile(fname) then return readfile(fname) end
+      end)
+      if ok and type(v) == "string" then
+        v = v:gsub("%s+", "")
+        if v == "Pc" or v == "pc" then v = "PC" end
+        if v == "Console" or v == "Mobile" or v == "PC" then
+          d = v
+          _G.TargetDevice = v
+          break
+        end
+      end
+    end
+  end
+  return d
+end
+local function randomName()
+  local text = ""
+  for _ = 1, math.random(10, 16) do
+    text = text .. string.char(math.random(97, 122))
+  end
+  return text
+end
+local lockSeen = setmetatable({}, {__mode = "k"})
+local lockOn, cursorRef = false, nil
+local function applyCursor()
+  if cursorRef then cursorRef.Visible = lockOn end
+end
+local function forceAncestors(inst)
+  local p = inst.Parent
+  while p and p ~= game do
+    if p:IsA("ScreenGui") then
+      if not p.Enabled then p.Enabled = true end
+      if not lockSeen[p] then
+        lockSeen[p] = true
+        p:GetPropertyChangedSignal("Enabled"):Connect(function()
+          if not p.Enabled and not _G.__dm_killed then p.Enabled = true end
+        end)
+      end
+      break
+    elseif p:IsA("GuiObject") then
+      if not p.Visible then p.Visible = true end
+      if not lockSeen[p] then
+        lockSeen[p] = true
+        p:GetPropertyChangedSignal("Visible"):Connect(function()
+          if not p.Visible and not _G.__dm_killed then p.Visible = true end
+        end)
+      end
+    end
+    p = p.Parent
+  end
+end
+local function lockFix(inst)
+  if lockSeen[inst] then return end
+  local n = inst.Name
+  if n ~= "ConsoleButton" and n ~= "ShiftLockArea" and n ~= "Toggle" and n ~= "MouseLockedCursor" then return end
+  if not inst:IsA("GuiObject") then return end
+  if n == "ConsoleButton" then
+    lockSeen[inst] = true
+    inst.Visible = false
+  elseif n == "ShiftLockArea" then
+    lockSeen[inst] = true
+    inst.Visible = true
+    inst:GetPropertyChangedSignal("Visible"):Connect(function()
+      if not inst.Visible and not _G.__dm_killed then inst.Visible = true end
+    end)
+    forceAncestors(inst)
+  elseif n == "Toggle" and inst.Parent and inst.Parent.Name == "ShiftLockArea" then
+    lockSeen[inst] = true
+    inst.Visible = true
+    inst:GetPropertyChangedSignal("Visible"):Connect(function()
+      if not inst.Visible and not _G.__dm_killed then inst.Visible = true end
+    end)
+    forceAncestors(inst)
+    if inst:IsA("GuiButton") then
+      inst.MouseButton1Click:Connect(function()
+        lockOn = not lockOn
+        applyCursor()
+      end)
+    end
+  elseif n == "MouseLockedCursor" then
+    lockSeen[inst] = true
+    cursorRef = inst
+    inst.Visible = lockOn
+    inst:GetPropertyChangedSignal("Visible"):Connect(function()
+      if inst.Visible ~= lockOn and not _G.__dm_killed then inst.Visible = lockOn end
+    end)
+  end
+end
+local function watchLock()
+  local lp = Players.LocalPlayer
+  if not lp then return end
+  task.spawn(function()
+    local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui")
+    pg.DescendantAdded:Connect(function(d) pcall(lockFix, d) end)
+    for _, d in ipairs(pg:GetDescendants()) do pcall(lockFix, d) end
+    local t0 = os.clock()
+    while os.clock() - t0 < 60 and not _G.__dm_killed do
+      pcall(function()
+        local area = pg:FindFirstChild("ShiftLockArea", true)
+        if area and area:IsA("GuiObject") then
+          if lockSeen[area] then
+            if not area.Visible then area.Visible = true end
+            local tg = area:FindFirstChild("Toggle")
+            if tg and tg:IsA("GuiObject") and not tg.Visible then tg.Visible = true end
+            forceAncestors(area)
+          else
+            lockFix(area)
+            local tg = area:FindFirstChild("Toggle")
+            if tg then lockFix(tg) end
+            local cur = pg:FindFirstChild("MouseLockedCursor", true)
+            if cur then lockFix(cur) end
+          end
+        end
+      end)
+      task.wait(2)
+    end
+  end)
+end
+local patchedCache = setmetatable({}, {__mode = "k"})   -- جداول الجهاز اللي لقيناها (تتعدّل بسرعة بدون مسح كامل)
+local scanning = false
+local lastFullScan = 0
+local DEVICE_KEYS = {"Device", "Platform", "DeviceType", "DeviceName", "InputDevice", "Platform_", "CurrentDevice", "CurrentPlatform", "PlayerDevice", "PlayerPlatform"}
+local function isDevValue(v) return v == "Mobile" or v == "PC" or v == "Console" end
+local function unlockTable(t)
+  if type(isreadonly) == "function" and type(setreadonly) == "function" then
+    local okR, ro = pcall(isreadonly, t)
+    if okR and ro then pcall(setreadonly, t, false) end
+  elseif type(make_writeable) == "function" then
+    pcall(make_writeable, t)
+  end
+end
+local function patchTable(obj, device)
+  local patched, relevant = 0, false
+  for _, keyName in ipairs(DEVICE_KEYS) do
+    local okK, cur = pcall(rawget, obj, keyName)
+    if okK and isDevValue(cur) then
+      relevant = true
+      if cur ~= device then
+        unlockTable(obj)
+        if pcall(rawset, obj, keyName, device) then
+          patched = patched + 1
+          if keyName == "Device" then
+            local fix = rawget(obj, "FixXCoordinateAspectRate")
+            if type(fix) == "function" then pcall(fix, obj) end
+          end
+        end
+      end
+    end
+  end
+  pcall(function()
+    local n = 0
+    for k, v in next, obj do
+      n = n + 1
+      if n > 25 then break end
+      if type(k) == "string" and isDevValue(v) then
+        local lk = k:lower()
+        if lk:find("device") or lk:find("platform") or lk:find("plat") then
+          relevant = true
+          if v ~= device then
+            unlockTable(obj)
+            rawset(obj, k, device)
+            patched = patched + 1
+          end
+        end
+      end
+    end
+  end)
+  local okInput, preferred = pcall(rawget, obj, "PreferredInput")
+  if okInput and type(preferred) == "table" then
+    relevant = true
+    local wanted = device == "Console" and rawget(obj, "Gamepad") or rawget(obj, "Keyboard")
+    if type(wanted) == "table" and preferred ~= wanted then
+      pcall(function()
+        rawset(obj, "PreferredInput", wanted)
+        patched = patched + 1
+      end)
+    end
+  end
+  return patched, relevant
+end
+local function collectCandidates()
+  local list = {}
+  if type(filtergc) == "function" then
+    local keys = {"PreferredInput"}
+    for _, k in ipairs(DEVICE_KEYS) do keys[#keys + 1] = k end
+    for _, key in ipairs(keys) do
+      local ok, res = pcall(filtergc, "table", {Keys = {key}}, false)
+      if ok and type(res) == "table" then
+        for _, t in ipairs(res) do list[#list + 1] = t end
+      end
+    end
+    if #list > 0 then return list end
+  end
+  if type(getgc) ~= "function" then return list end
+  local ok, objs = pcall(getgc, true)
+  if not ok or type(objs) ~= "table" then return list end
+  local n = 0
+  for _, o in ipairs(objs) do
+    n = n + 1
+    if type(o) == "table" then list[#list + 1] = o end
+    if n % 40000 == 0 then task.wait() end
+  end
+  return list
+end
+local function spoofDeviceInGc(device, fast)
+  if not device then return 0, 0 end
+  local patched, scanned = 0, 0
+  for t in pairs(patchedCache) do
+    patched = patched + (patchTable(t, device))
+  end
+  if fast then return patched, 0 end
+  if os.clock() - (_G.__asta_t0 or 0) > 30 and next(patchedCache) ~= nil then return patched, 0 end
+  local gap = (os.clock() - (_G.__asta_t0 or 0) < 15) and 4 or 60
+  if scanning or os.clock() - lastFullScan < gap then return patched, 0 end
+  if not (type(filtergc) == "function" or type(getgc) == "function") then
+    if not _G.__asta_nogc then _G.__asta_nogc = true; warn('[Asta] getgc/filtergc غير مدعوم في هذا المشغّل') end
+    return patched, 0
+  end
+  _G.__asta_nscans = (_G.__asta_nscans or 0) + 1
+  if _G.__asta_nscans > 3 and os.clock() - (_G.__asta_t0 or 0) < 60 then _G.__asta_nscans = 3; return patched, 0 end
+  scanning = true
+  lastFullScan = os.clock()
+  pcall(function()
+    local list = collectCandidates()
+    for _, obj in ipairs(list) do
+      scanned = scanned + 1
+      if scanned > 120000 then break end
+      if scanned % 4000 == 0 then task.wait() end
+      local p, rel = patchTable(obj, device)
+      patched = patched + p
+      if rel then patchedCache[obj] = true end
+    end
+  end)
+  scanning = false
+  return patched, scanned
+end
+local function spoofDeviceExtra(device)
+  local lp = Players.LocalPlayer
+  if not (device and lp) then return end
+  local function fixAttrs(inst)
+    local ok, attrs = pcall(function() return inst:GetAttributes() end)
+    if ok and attrs then
+      for k, v in pairs(attrs) do
+        if v == "Mobile" or v == "PC" or v == "Console" then
+          pcall(function() inst:SetAttribute(k, device) end)
+        end
+      end
+    end
+  end
+  fixAttrs(lp)
+  if lp.Character then fixAttrs(lp.Character) end
+end
+local function getGuiParent()
+  if typeof(gethui) == "function" then
+    local ok, ui = pcall(gethui)
+    if ok and ui then
+      return ui
+    end
+  end
+  if typeof(get_hidden_gui) == "function" then
+    local ok, ui = pcall(get_hidden_gui)
+    if ok and ui then
+      return ui
+    end
+  end
+  local CoreGui = game:GetService("CoreGui")
+  if syn and typeof(syn.protect_gui) == "function" then
+    return CoreGui
+  end
+  local localPlayer = Players.LocalPlayer
+  return CoreGui:FindFirstChild("RobloxGui") or (localPlayer and localPlayer:WaitForChild("PlayerGui"))
+end
+local function asta_hideTeleportError()
+  task.spawn(function()
+    for _ = 1, 30 do
+      pcall(function() game:GetService("GuiService"):ClearError() end)
+      pcall(function()
+        local cg = game:GetService("CoreGui")
+        local gui = cg:FindFirstChild("RobloxPromptGui")
+        local ov = gui and gui:FindFirstChild("promptOverlay")
+        if ov then
+          for _, c in ipairs(ov:GetChildren()) do
+            if c.Name == "ErrorPrompt" then c:Destroy() end
+          end
+        end
+      end)
+      task.wait(0.1)
+    end
+  end)
+end
+pcall(function()
+  if type(delfile) == "function" and type(isfile) == "function" then
+    local f = "asta_norejoin_" .. tostring(game.PlaceId) .. ".txt"
+    if isfile(f) then delfile(f) end
+  end
+end)
+_G.__asta_norejoin = nil
+local function asta_queueReload()
+  if type(queue_on_teleport) ~= "function" then return end
+  local dev = _G.TargetDevice or "PC"
+  local code = "_G.TargetDevice = '" .. tostring(dev) .. "'; "
+    .. "pcall(function() local f = readfile('Asta_Halloween_core.lua'); loadstring(f)() end)"
+  pcall(queue_on_teleport, code)
+end
+local function asta_installHooks()
+  if _G.__asta_hooked or type(hookmetamethod) ~= "function" then return end
+  _G.__asta_hooked = true
+  pcall(function()
+    local UIS = game:GetService("UserInputService")
+    local GS = game:GetService("GuiService")
+    local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
+    local function gameCaller()
+      if type(getcallingscript) ~= "function" then return false end
+      local ok, sc = pcall(getcallingscript)
+      if not ok or typeof(sc) ~= "Instance" then return false end
+      local okA, core = pcall(function()
+        return sc.Name == "PlayerModule" or sc:FindFirstAncestor("PlayerModule") ~= nil
+      end)
+      return not (okA and core)
+    end
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f) return f end
+    local oldIdx
+    oldIdx = hookmetamethod(game, "__index", wrap(function(self, key)
+      if _G.__asta_hookoff then return oldIdx(self, key) end
+      if self == UIS and type(key) == "string" then
+        local dev = _G.TargetDevice
+        if dev and (key == "TouchEnabled" or key == "KeyboardEnabled" or key == "MouseEnabled" or key == "GamepadEnabled") then
+          if not isCaller() and gameCaller() then
+            if key == "TouchEnabled" then return dev == "Mobile" end
+            if key == "GamepadEnabled" then return dev == "Console" end
+            return dev == "PC"
+          end
+        end
+      end
+      return oldIdx(self, key)
+    end))
+    local oldNc
+    oldNc = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+      if _G.__asta_hookoff then return oldNc(self, ...) end
+      if self == GS or self == UIS then
+        local dev = _G.TargetDevice
+        if dev and not isCaller() then
+          local m = getnamecallmethod()
+          if m == "IsTenFootInterface" and self == GS and gameCaller() then return dev == "Console" end
+          if m == "GetPlatform" and self == UIS and gameCaller() then
+            return dev == "Console" and Enum.Platform.XBoxOne or dev == "PC" and Enum.Platform.Windows or Enum.Platform.IOS
+          end
+        end
+      end
+      return oldNc(self, ...)
+    end))
+    task.delay(25, function()
+      _G.__asta_hookoff = true
+      pcall(hookmetamethod, game, "__index", oldIdx)
+      pcall(hookmetamethod, game, "__namecall", oldNc)
+    end)
+  end)
+end
+local function asta_notify(text)
+  pcall(function() warn("[Asta] " .. text) end)
+  pcall(function()
+    local g = Instance.new("ScreenGui")
+    g.Name = randomName()
+    g.ResetOnSpawn = false
+    g.IgnoreGuiInset = true
+    g.DisplayOrder = 999
+    g.Parent = getGuiParent()
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.fromOffset(340, 56)
+    l.Position = UDim2.new(0.5, -170, 0, 12)
+    l.BackgroundColor3 = Color3.fromRGB(15, 16, 22)
+    l.TextColor3 = Color3.fromRGB(255, 220, 120)
+    l.TextWrapped = true
+    l.TextSize = 13
+    l.Font = Enum.Font.GothamMedium
+    l.Text = text
+    l.Parent = g
+    Instance.new("UICorner", l).CornerRadius = UDim.new(0, 10)
+    task.delay(12, function() g:Destroy() end)
+  end)
+end
+
+-- ================= تشغيل محرك الأجهزة (تلقائي من آخر جهاز محفوظ) =================
+_G.__dm_killed = false
+local lp = Players.LocalPlayer
+do
+  local dev = getTargetDevice()
+  if dev then
+    _G.TargetDevice = dev
+    asta_installHooks()
+    if not _G.__asta_lockwatch then _G.__asta_lockwatch = true; pcall(watchLock) end
+    pcall(asta_queueReload)
+    if not _G.__asta_early then
+      _G.__asta_early = true
+      task.spawn(function()
+        local t0 = os.clock()
+        _G.__asta_t0 = t0
+        while not _G.__dm_killed and os.clock() - t0 < 15 do
+          local d = _G.TargetDevice or dev
+          pcall(spoofDeviceInGc, d)
+          pcall(spoofDeviceExtra, d)
+          task.wait(1)
+        end
+      end)
+    end
+  end
+end
+pcall(function()
+  local loaded = game.IsLoaded
+  if type(loaded) == "function" then
+    if not game:IsLoaded() then game.Loaded:Wait() end
+  elseif loaded == false then
+    game.Loaded:Wait()
+  end
+end)
+if not ALLOWED_PLACES[game.PlaceId] then
+  asta_notify("PlaceId = " .. tostring(game.PlaceId) .. " (مو في القائمة، بس السكربت يكمل)")
+  if setclipboard then pcall(setclipboard, tostring(game.PlaceId)) end
+end
+asta_installHooks()
+if getTargetDevice() and not _G.__asta_lockwatch then _G.__asta_lockwatch = true; watchLock() end
+
+local function reapplyDevice()
+  if _G.__dm_killed then return end
+  local device = getTargetDevice()
+  if device then
+    pcall(spoofDeviceInGc, device)
+    pcall(spoofDeviceExtra, device)
+  end
+end
+
+task.spawn(function()
+  local t0 = os.clock()
+  while not _G.__dm_killed do
+    local dt = os.clock() - t0
+    reapplyDevice()
+    if dt < 30 then task.wait(3)
+    elseif dt < 90 then task.wait(10)
+    else break end
+  end
+end)
+task.spawn(function()
+  local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 30)
+  if not pg then return end
+  local pending = false
+  pg.DescendantAdded:Connect(function()
+    if pending or _G.__dm_killed then return end
+    pending = true
+    task.delay(1.5, function()
+      pending = false
+      local d = getTargetDevice()
+      if d then pcall(spoofDeviceInGc, d, true) end
+    end)
+  end)
+  pg.ChildAdded:Connect(function()
+    if _G.__dm_killed then return end
+    task.delay(0.3, reapplyDevice)
+  end)
+end)
+lp.CharacterAdded:Connect(function()
+  task.wait(1)
+  if not _G.__dm_killed then reapplyDevice() end
+end)
+
+
+-- ================= الحالة والإعدادات (كل ميزة لحالها) =================
+local players, localPlayer, runService, uis, guiService, tweenService =
+  Players, lp, RunService, UIS, GuiService, TweenService
+local playerGui = lp:WaitForChild("PlayerGui")
+
+local ST = {
+  assist = false,       -- الاسيست (يلحق الخصم وانت ماسك القنبلة)
+  grab = false,         -- اوتو قراب (تشيل يدك → يروح للخصم وياخذ القنبلة)
+  radar = false,        -- رادار الخصوم + تنبيه
+  track = false,        -- 🧭 autoTrack
+  runner = false,       -- 🏃 runner (ماسك القنبلة: يهرب ذكي من الخصم)
+  locked = {},          -- الأهداف المثبتة (حتى 4)
+}
+local CFG = {
+  MAX_RANGE = 60,       -- أقصى مسافة للاسيست
+  STOP_DIST = 3,        -- الاسيست: يوقف على هذي المسافة من الخصم
+  RESUME_GAP = 0.7,     -- لو ابتعد الخصم بهالزيادة يرجع يلحقه
+  START_DELAY = 0.0,
+  GRAB_RANGE = 14,      -- من هذي المسافة يبدأ يلمس/ياخذ
+  LEAD_MAX = 0.55,
+  SMOOTH = 14,          -- تسحيب أزق وأسرع استجابة (كان 6)
+  MAX_LOCKED = 4,
+  RELEASE_DELAY = 0,    -- 0 = يمشي لحظة ما ترفع يدك (بدون انتظار)
+  GRAB_FALLBACK_NEAREST = false,
+  TRACK_DIST = 2,       -- autoTrack: يوقف على هالمسافة من الخصم (كان 2.3)
+  MATCH_RANGE = 40,     -- أقصى مسافة للخصم داخل مباراتك
+  FAST_TURN = 5,        -- لو الخصم لف أسرع من هذا (rad/s) → الاخذ يصير أسرع
+  FAST_GRAB_CD = 0.03,  -- كول داون الاخذ وقت لفّته السريعة
+  DOUBLE_TAP = 0.45,
+  TAKE_PAUSE = 0.05,    -- بعد ما ياخذ القنبلة: يهرب فوري تقريباً (كان 0.3)
+  ASSIST_POWER = 72,    -- قوة تتبع الاسيست: أزق وأسرع لحق (كان 48)
+  ASSIST_RANGE = 10,    -- مسافة تفعيل الاسيست من الهدف (يوقف عندها)
+}
+local GRAB_COOLDOWN = 0.1
+local GEAR_FALLBACK = {x0 = 0.50, y0 = 0.00, x1 = 0.70, y1 = 0.20}
+
+local conns, guis = {}, {}
+local function keep(c) conns[#conns + 1] = c; return c end
+local function alive() return not _G.__dm_killed end
+_G.__asta_hw_kill = function()
+  _G.__dm_killed = true
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(function() RunService:UnbindFromRenderStep("AstaHWDrive") end)
+  for _, g in ipairs(guis) do pcall(function() g:Destroy() end) end
+end
+
+-- ================= كشف لمس الجويستيك / الحركة اليدوية =================
+local manualTouches = {}
+local MOVE_KEYS = {
+  Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D,
+  Enum.KeyCode.Up, Enum.KeyCode.Down, Enum.KeyCode.Left, Enum.KeyCode.Right,
+}
+local uiBlock = function(pos) return false end -- تتبدل من الواجهة
+
+keep(UIS.InputBegan:Connect(function(input)
+  if input.UserInputType ~= Enum.UserInputType.Touch then return end
+  local cam = workspace.CurrentCamera
+  if not cam then return end
+  local pos = Vector2.new(input.Position.X, input.Position.Y)
+  if uiBlock(pos) then return end
+  if pos.X < cam.ViewportSize.X * 0.45 and pos.Y > cam.ViewportSize.Y * 0.45 then
+    manualTouches[input] = true
+  end
+end))
+keep(UIS.InputEnded:Connect(function(input) manualTouches[input] = nil end))
+
+local function touchHeld()
+  for input in pairs(manualTouches) do
+    local st = input.UserInputState
+    if st == Enum.UserInputState.End or st == Enum.UserInputState.Cancel then manualTouches[input] = nil end
+  end
+  return next(manualTouches) ~= nil
+end
+local function keyHeld()
+  if not UIS:GetFocusedTextBox() then
+    for _, k in ipairs(MOVE_KEYS) do
+      if UIS:IsKeyDown(k) then return true end
+    end
+  end
+  local ok, res = pcall(function()
+    for _, io in ipairs(UIS:GetGamepadState(Enum.UserInputType.Gamepad1)) do
+      if io.KeyCode == Enum.KeyCode.Thumbstick1 and io.Position.Magnitude > 0.25 then return true end
+    end
+    return false
+  end)
+  return ok and res == true
+end
+local function anyHeld() return touchHeld() or keyHeld() end
+
+-- ================= أدوات من ASTA v28 (بدون تغيير) =================
+local function isTeammate(p)
+    local myTeam = localPlayer.Team
+    if myTeam and p.Team == myTeam then return true end
+    if localPlayer.Neutral == false and p.Neutral == false and p.TeamColor == localPlayer.TeamColor then
+        return true
+    end
+    return false
+end
+local lastGrab = 0
+
+local function findBomb(char)
+    local fallback
+    for _, it in ipairs(char:GetChildren()) do
+        if it:IsA("Tool") then
+            local n = it.Name:lower()
+            if n:find("bomb") or it.Name:find("قنبل") then return it end
+            fallback = fallback or it
+        end
+    end
+    return fallback
+end
+
+local function tryGrab(targetChar, targetRoot, myChar, myRoot, cd, all)
+    local now = os.clock()
+    if now - lastGrab < (cd or GRAB_COOLDOWN) then return end
+    lastGrab = now
+
+    -- 1) يستخدم الأداة اللي بيدك
+    for _, item in ipairs(myChar:GetChildren()) do
+        if item:IsA("Tool") then pcall(function() item:Activate() end) end
+    end
+
+    -- 2) أزرار التفاعل (لو اللعبة تستخدمها)
+    if fireproximityprompt then
+        for _, d in ipairs(targetChar:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then pcall(fireproximityprompt, d) end
+        end
+    end
+
+    -- 3) لمس القنبلة/الخصم (لو اللعبة تنقلها باللمس)
+    if not firetouchinterest then
+        -- الاكسكيوتر ما يدعم firetouchinterest: نقرب شخصيتك لحد ما تلمس الخصم
+        local flat = Vector3.new(targetRoot.Position.X - myRoot.Position.X, 0, targetRoot.Position.Z - myRoot.Position.Z)
+        if flat.Magnitude > 1.6 then
+            local step = math.min(flat.Magnitude - 1.4, all and 6 or 3)
+            local dest = myRoot.Position + flat.Unit * step
+            myRoot.CFrame = CFrame.new(dest) * (myRoot.CFrame - myRoot.CFrame.Position)
+        end
+    else
+        local bomb = findBomb(targetChar)
+        local parts = {targetRoot}
+        local handle = bomb and bomb:FindFirstChild("Handle")
+        if handle then table.insert(parts, handle) end
+        for _, n in ipairs({"Torso", "UpperTorso", "Head", "Right Arm", "RightHand"}) do
+            local pt = targetChar:FindFirstChild(n)
+            if pt then table.insert(parts, pt) end
+        end
+        if all then
+            -- لفّ بسرعة: القنبلة تتأرجح حول جسمه، فنلمس كل أجزاءه وأجزاء القنبلة (حد 24)
+            local function addAll(root0)
+                for _, d in ipairs(root0:GetDescendants()) do
+                    if #parts >= 24 then return end
+                    if d:IsA("BasePart") then table.insert(parts, d) end
+                end
+            end
+            addAll(targetChar)
+            if bomb then addAll(bomb) end
+        end
+        pcall(function()
+            for _, pt in ipairs(parts) do
+                firetouchinterest(myRoot, pt, 0)
+                firetouchinterest(myRoot, pt, 1)
+            end
+        end)
+    end
+end
+-- ================= اللاعبين اللي علامتهم خضراء (تيمك): الاسيست يتجاهلهم ويروح بس على الخصم =================
+local isGreenTeammate
+do
+    local function isGreenColor(c)
+        return c and c.G > 0.45 and c.G > c.R * 1.35 and c.G > c.B * 1.35
+    end
+    local function colorsOf(inst)
+        local out = {}
+        if inst:IsA("Highlight") then
+            table.insert(out, inst.FillColor); table.insert(out, inst.OutlineColor)
+        elseif inst:IsA("SelectionBox") or inst:IsA("SelectionSphere") then
+            table.insert(out, inst.Color3)
+        elseif inst:IsA("TextLabel") or inst:IsA("TextButton") then
+            table.insert(out, inst.TextColor3)
+            if inst.BackgroundTransparency < 0.9 then table.insert(out, inst.BackgroundColor3) end
+        elseif inst:IsA("ImageLabel") then
+            table.insert(out, inst.ImageColor3)
+        elseif inst:IsA("Frame") and inst.BackgroundTransparency < 0.9 then
+            table.insert(out, inst.BackgroundColor3)
+        elseif inst:IsA("UIStroke") then
+            table.insert(out, inst.Color)
+        end
+        return out
+    end
+    local function hasGreenMark(root)
+        for _, d in ipairs(root:GetDescendants()) do
+            for _, c in ipairs(colorsOf(d)) do
+                if isGreenColor(c) then return true end
+            end
+        end
+        return false
+    end
+    local cache, at = {}, 0
+    local function refresh()
+        local now = os.clock()
+        if now - at < 0.6 then return end
+        at = now
+        cache = {}
+        for _, p in ipairs(players:GetPlayers()) do
+            if p ~= localPlayer then
+                local green = false
+                pcall(function()
+                    if p.Team and isGreenColor(p.TeamColor.Color) then green = true end
+                    local ch = p.Character
+                    if not green and ch then
+                        for _, d in ipairs(ch:GetDescendants()) do
+                            if d:IsA("Highlight") or d:IsA("SelectionBox") then
+                                for _, c in ipairs(colorsOf(d)) do if isGreenColor(c) then green = true end end
+                            elseif d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+                                if hasGreenMark(d) then green = true end
+                            end
+                            if green then break end
+                        end
+                        -- علامات خضراء موضوعة بعيد عن الشخصية (Adornee)
+                        if not green then
+                            for _, root in ipairs({workspace, playerGui}) do
+                                if not green then
+                                    for _, d in ipairs(root:GetChildren()) do
+                                        if d:IsA("Highlight") or d:IsA("SelectionBox") or d:IsA("BillboardGui") then
+                                            local ad = d.Adornee
+                                            if ad and (ad == ch or ad:IsDescendantOf(ch)) then
+                                                if d:IsA("BillboardGui") then
+                                                    if hasGreenMark(d) then green = true end
+                                                else
+                                                    for _, c in ipairs(colorsOf(d)) do if isGreenColor(c) then green = true end end
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end)
+                cache[p] = green
+            end
+        end
+    end
+    isGreenTeammate = function(p)
+        refresh()
+        return cache[p] == true
+    end
+end
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local nextFilter = 0
+
+local function refreshFilter()
+    local list = {}
+    for _, p in ipairs(players:GetPlayers()) do
+        if p.Character then table.insert(list, p.Character) end
+    end
+    rayParams.FilterDescendantsInstances = list
+end
+
+local function blocked(from, to)
+    for _, yOff in ipairs({0, -2}) do
+        local o = Vector3.new(from.X, from.Y + yOff, from.Z)
+        local d = Vector3.new(to.X, from.Y + yOff, to.Z) - o
+        if d.Magnitude > 0.5 then
+            local hit = workspace:Raycast(o, d, rayParams)
+            if hit and hit.Instance.CanCollide then return true end
+        end
+    end
+    return false
+end
+
+-- يحسب اتجاه تفادي الجدار: يجرب يمين/يسار/قدام بزوايا متعددة ويرجع أفضل اتجاه
+local function getAvoidDir(from, to, prefer)
+    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    if flat.Magnitude < 0.5 then return flat, prefer end
+    local forward = flat.Unit
+    local function rot(rad)
+        return Vector3.new(
+            forward.X * math.cos(rad) - forward.Z * math.sin(rad), 0,
+            forward.X * math.sin(rad) + forward.Z * math.cos(rad)
+        )
+    end
+    -- الجهة المفضلة أول (نفس اللي اخترناها قبل)، وإلا يمين
+    local first = (prefer == -1) and -1 or 1
+    for _, deg in ipairs({30, 60, 90, 120}) do
+        local rad = math.rad(deg)
+        local d1 = rot(rad * first)
+        if not blocked(from, from + d1 * 6) then return d1, first end
+        local d2 = rot(-rad * first)
+        if not blocked(from, from + d2 * 6) then return d2, -first end
+    end
+    -- لو ما لقى طريق: يرجع على نفسه
+    return -forward, first
+end
+
+-- ================= STEER: تفادي الجدران بسرعة (3 أشعة بعرض الجسم × ارتفاعين) =================
+local STEER = {}
+local function steerClear(from, dir, maxL)
+  local side = Vector3.new(-dir.Z, 0, dir.X) * 1.5
+  local shortest = maxL
+  for _, off in ipairs({Vector3.zero, side, -side}) do
+    for _, yOff in ipairs({0, -2}) do
+      local o = from + off + Vector3.new(0, yOff, 0)
+      local hit = workspace:Raycast(o, dir * maxL, rayParams)
+      if hit and hit.Instance.CanCollide then shortest = math.min(shortest, hit.Distance) end
+    end
+  end
+  return shortest
+end
+-- يرجع (اتجاه, جهة التفادي). جهة التفادي nil = الطريق مفتوح فما غيّر شي
+function STEER.around(from, want, flip)
+  local look = 5
+  if steerClear(from, want, look) >= look then return want, nil end
+  local first = flip or 1
+  local best, bestScore, bestSide = nil, -1e9, first
+  for _, deg in ipairs({20, 40, 60, 80, 110, 140}) do
+    local rad = math.rad(deg)
+    for _, sd in ipairs({first, -first}) do
+      local a = rad * sd
+      local d = Vector3.new(want.X * math.cos(a) - want.Z * math.sin(a), 0,
+                            want.X * math.sin(a) + want.Z * math.cos(a))
+      local c = steerClear(from, d, look)
+      if c >= look then return d, sd end                      -- أصغر انحراف يفتح الطريق
+      local sc = c - deg * 0.05
+      if sc > bestScore then best, bestScore, bestSide = d, sc, sd end
+    end
+  end
+  return best or want, bestSide
+end
+
+-- ================= محرك الحركة (مشترك بين الاسيست والاوتو قراب) =================
+local D = {pos = nil, untilT = 0, owner = nil, avoid = nil, avoidUntil = 0, side = nil, lastDir = nil}
+local function setDrive(pos, owner) D.pos = pos; D.untilT = os.clock() + 0.2; D.owner = owner end
+local function clearDrive() D.flip = nil; D.pos = nil; D.owner = nil; D.avoid = nil; D.avoidUntil = 0; D.side = nil; D.lastDir = nil end
+
+-- حركة بشرية للاسيست/الاوتو تراك: انحناء خفيف يتغيّر ببطء + سرعة مو ثابتة (مو خط مسطرة على الخصم)
+local HUM_S1, HUM_S2 = math.random() * 6.28, math.random() * 6.28
+local function humanNoise(t) return 0.6 * math.sin(t * 1.9 + HUM_S1) + 0.4 * math.sin(t * 3.3 + HUM_S2) end
+
+RunService:BindToRenderStep("AstaHWDrive", Enum.RenderPriority.Input.Value + 1, function()
+  local char = lp.Character
+  local hum = char and char:FindFirstChildOfClass("Humanoid")
+  local root = char and char:FindFirstChild("HumanoidRootPart")
+  if not hum or not root or hum.Health <= 0 or root.Anchored then return end
+  if not D.pos or os.clock() > D.untilT then return end
+
+  -- اللاعب دايم له الأولوية: يدك على الجويستيك = ما يصير شي، ترفعها = يكمل الاوتو
+  if anyHeld() then return end
+
+  local d = Vector3.new(D.pos.X - root.Position.X, 0, D.pos.Z - root.Position.Z)
+  if d.Magnitude > 1.2 then
+    local t = os.clock()
+    local nx = math.sin(t * 3.7 + 1.1) * 0.018
+    local nz = math.cos(t * 2.9 + 0.5) * 0.018
+    local rawDir = (d + Vector3.new(nx, 0, nz)).Unit
+    local humanMove = (D.owner == "assist" or D.owner == "track")
+    if humanMove and d.Magnitude > 4 then
+      local f = math.clamp((d.Magnitude - 4) / 10, 0, 1)        -- قريب = دقيق، بعيد = أكثر انحناء
+      local a = humanNoise(t) * 0.17 * f                         -- لين ~10 درجات
+      local ca, sa = math.cos(a), math.sin(a)
+      rawDir = Vector3.new(rawDir.X * ca - rawDir.Z * sa, 0, rawDir.X * sa + rawDir.Z * ca)
+    end
+    local myPos = root.Position
+    local nowT = os.clock()
+    local dir, side = STEER.around(myPos, rawDir, D.flip)
+    if side then D.flip, D.flipUntil = side, nowT + 0.7        -- ملتزم بجهة التفادي عشان ما يتذبذب
+    elseif D.flip and nowT > (D.flipUntil or 0) then D.flip = nil end
+    -- تنعيم الاتجاه عشان ما يلف فجأة
+    if D.lastDir and dir:Dot(D.lastDir) > -0.5 then
+      local sm = D.lastDir:Lerp(dir, 0.55)   -- أسرع استجابة
+      if sm.Magnitude > 0.01 then dir = sm.Unit end
+    end
+    D.lastDir = dir
+    local mag = humanMove and (0.93 + 0.07 * math.sin(t * 2.3 + HUM_S2)) or 1
+    hum:Move(dir * mag, false)
+  else
+    hum:Move(Vector3.zero, false)
+  end
+end)
+
+-- ================= اختيار الأهداف =================
+local function hasBomb(c) return findBomb(c) ~= nil end
+local function validRoot(c)
+  local tr = c and c:FindFirstChild("HumanoidRootPart")
+  local th = c and c:FindFirstChildOfClass("Humanoid")
+  if tr and th and th.Health > 0 then return tr end
+end
+
+-- ================= 🎯 هل أنا داخل مباراة فعلاً؟ =================
+-- واجهة النتيجة فوق ("1 - 2") ما تظهر إلا داخل المباراة. اللوبي ما فيه.
+local hudSeen = false
+local hudCache = {t = 0, v = false}
+local function reallyVisible(o)
+  local cur = o
+  while cur and cur ~= game do
+    if cur:IsA("GuiObject") and not cur.Visible then return false end
+    if cur:IsA("ScreenGui") then return cur.Enabled end
+    cur = cur.Parent
+  end
+  return true
+end
+local function scoreHud()
+  local now = os.clock()
+  if now - hudCache.t < 0.5 then return hudCache.v end
+  hudCache.t = now
+  local found = false
+  pcall(function()
+    local pg = lp:FindFirstChild("PlayerGui")
+    if not pg then return end
+    for _, d in ipairs(pg:GetDescendants()) do
+      if d:IsA("TextLabel") and #d.Text <= 9 and d.Text:match("^%s*%d+%s*%-%s*%d+%s*$") and reallyVisible(d) then
+        found = true
+        break
+      end
+    end
+  end)
+  if found then hudSeen = true end
+  hudCache.v = found
+  return found
+end
+-- true  = واجهة المباراة ظاهرة
+-- true  = ما شفنا الواجهة ولا مرة (ما نعرف شكلها) → نعتمد على المسافة والقنبلة
+-- false = عرفنا الواجهة وهي مو ظاهرة الحين → انت في اللوبي
+local function matchGate()
+  if scoreHud() then return true end
+  return not hudSeen
+end
+-- نفس الشي للاوتو تراك: لازم قنبلة شغالة قريبة منك (أو معك) لو الواجهة مجهولة
+local function matchOn(myChar, entries)
+  if scoreHud() then return true end
+  if hudSeen then return false end
+  if myChar and myChar:FindFirstChildOfClass("Tool") then return true end
+  for _, e in ipairs(entries) do
+    if e.Dist <= CFG.MATCH_RANGE and e.Root and e.Root.Parent and hasBomb(e.Root.Parent) then return true end
+  end
+  return false
+end
+
+-- للاسيست: (أقرب هدف, مسافته, أقرب واحد ماسك قنبلة, هل في أهداف مثبتة)
+local function pickTargets(root)
+  local nearest, nd = nil, CFG.MAX_RANGE
+  local bomb, bd = nil, CFG.MAX_RANGE
+  if #ST.locked > 0 then
+    nd = math.huge
+    for i = #ST.locked, 1, -1 do
+      local p = players:FindFirstChild(ST.locked[i])
+      if not p then
+        table.remove(ST.locked, i)
+      else
+        local tr = validRoot(p.Character)
+        if tr then
+          local d = (root.Position - tr.Position).Magnitude
+          if d < nd then nd = d; nearest = tr end
+          if d < bd and hasBomb(p.Character) then bd = d; bomb = tr end
+        end
+      end
+    end
+    return nearest, nd, bomb, #ST.locked > 0
+  end
+  for _, p in ipairs(players:GetPlayers()) do
+    if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then
+      local tr = validRoot(p.Character)
+      if tr and not tr.Anchored and math.abs(tr.Position.Y - root.Position.Y) <= 25 then
+        local d = (root.Position - tr.Position).Magnitude
+        if d <= CFG.MAX_RANGE then
+          if d < nd then nd = d; nearest = tr end
+          if d < bd and hasBomb(p.Character) then bd = d; bomb = tr end
+        end
+      end
+    end
+  end
+  return nearest, nd, bomb, false
+end
+
+-- للاوتو قراب: يفضّل اللي ماسك القنبلة
+local function pickGrabTarget(root)
+  if not matchGate() then return nil end   -- برا المباراة: ما يلاحق أحد
+  local holder, hd = nil, math.huge
+  local any, ad = nil, math.huge
+  local lockedMode = #ST.locked > 0
+  local function consider(p)
+    local c = p.Character
+    local tr = validRoot(c)
+    if not tr or tr.Anchored then return end
+    local d = (tr.Position - root.Position).Magnitude
+    if not lockedMode and (d > CFG.MATCH_RANGE or math.abs(tr.Position.Y - root.Position.Y) > 12) then return end
+    if d < ad then ad = d; any = tr end
+    if d < hd and hasBomb(c) then hd = d; holder = tr end
+  end
+  if lockedMode then
+    for _, n in ipairs(ST.locked) do
+      local p = players:FindFirstChild(n)
+      if p then consider(p) end
+    end
+  else
+    for _, p in ipairs(players:GetPlayers()) do
+      if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then consider(p) end
+    end
+  end
+  if holder then return holder end
+  -- 🎯 لو محدد أهداف: ما يروح غير لهم، وأقرب واحد منهم (حتى لو ما معه القنبلة)
+  if lockedMode then return any end
+  if CFG.GRAB_FALLBACK_NEAREST then return any end
+  return nil
+end
+
+-- نقطة اعتراض: يتوقع وين بيكون الخصم لو يمشي، ولو واقف (هولد) يروح له مباشرة
+local function interceptPoint(me, tr, speed, vOverride)
+  local tp = tr.Position
+  local rv = tr.AssemblyLinearVelocity
+  local v = vOverride or Vector3.new(rv.X, 0, rv.Z)
+  if v.Magnitude > 80 then v = Vector3.zero end
+  if v.Magnitude < 1.5 then return tp, true end
+  local t = (Vector3.new(tp.X - me.X, 0, tp.Z - me.Z)).Magnitude / speed
+  for _ = 1, 3 do
+    local pred = tp + v * math.min(t, 0.9)
+    t = Vector3.new(pred.X - me.X, 0, pred.Z - me.Z).Magnitude / speed
+  end
+  local off = v * math.min(t, 0.9)
+  if off.Magnitude > 12 then off = off.Unit * 12 end
+  return tp + off, false
+end
+
+-- ================= الاسيست (وانت ماسك القنبلة) =================
+local A = {holding = false, had = false, resumeAt = 0, smooth = nil, lastSmooth = 0, lastTr = nil}
+A.track = setmetatable({}, {__mode = "k"})
+
+local function assistReset() A.holding = false; A.had = false; A.smooth = nil; A.lastTr = nil end
+
+local function assistStep(char, hum, root, now)
+  local tr, _, bombRoot = pickTargets(root)
+  if not tr then
+    if #ST.locked > 0 then clearDrive(); return end  -- أهدافك ميتين: يوقف
+    A.holding = false; clearDrive(); return
+  end
+  if ST.grab and bombRoot then tr = bombRoot end
+
+  local tPos, me = tr.Position, root.Position
+  local dist = Vector3.new(tPos.X - me.X, 0, tPos.Z - me.Z).Magnitude
+
+  -- لمس/أخذ القنبلة لما تقرب
+  if ST.grab and dist <= CFG.GRAB_RANGE and not root.Anchored then
+    tryGrab(tr.Parent, tr, char, root)
+  end
+
+  if not A.had then A.had = true; A.resumeAt = now + CFG.START_DELAY end
+  if now < A.resumeAt then A.holding = false; clearDrive(); return end
+
+  local eff_stop = math.min(CFG.STOP_DIST, CFG.ASSIST_RANGE)
+  if A.holding then
+    if dist > eff_stop + CFG.RESUME_GAP then A.holding = false end
+  elseif dist <= eff_stop then
+    A.holding = true
+  end
+  if A.holding then clearDrive(); D.untilT = 0; return end
+
+  -- توقع ذكي (سرعة + تسارع)
+  local rv = tr.AssemblyLinearVelocity
+  local vel = Vector3.new(rv.X, 0, rv.Z)
+  if vel.Magnitude > 80 then vel = Vector3.zero end
+  local key = tr.Parent
+  local tk = A.track[key]
+  if not tk then tk = {vel = vel, t = now, acc = Vector3.zero}; A.track[key] = tk end
+  local dtv = now - tk.t
+  if dtv > 0.05 then
+    tk.acc = tk.acc * 0.6 + ((vel - tk.vel) / dtv) * 0.4
+    tk.vel = vel
+    tk.t = now
+  end
+  local acc = tk.acc
+  if acc.Magnitude > 40 then acc = acc.Unit * 40 end
+  local lead = math.clamp(dist / 18, 0, CFG.LEAD_MAX)
+  local off = vel * lead + acc * (0.5 * lead * lead)
+  if off.Magnitude > 7 then off = off.Unit * 7 end
+  local raw = tPos + off
+
+  local dtS = math.min(now - A.lastSmooth, 0.1)
+  A.lastSmooth = now
+  if not A.smooth or A.lastTr ~= tr then
+    A.smooth = raw
+  else
+    A.smooth = A.smooth:Lerp(raw, math.clamp((CFG.ASSIST_POWER * 0.1) * dtS, 0, 1))
+  end
+  A.lastTr = tr
+  setDrive(A.smooth, "assist")
+end
+
+-- ================= اوتو قراب (تشيل يدك → يروح للخصم وياخذ القنبلة) =================
+local G = {heldAt = 0, smooth = nil, lastTr = nil, lastT = 0}
+
+local function grabReset() G.smooth = nil; G.lastTr = nil; G.lastDir = nil; G.hist = nil; G.histTr = nil; G.lastLook = nil end
+
+-- سرعة لفّ الخصم: دوران الجسم أو تغيّر اتجاه مشيه بين فريمين (rad/s)
+local function turnRate(tr, now, st)
+  st = st or G
+  local rate, moveRate = 0, 0
+  -- 1) دوران جسم الخصم من اتجاه النظر (يمسك حتى لو اللف بالـ CFrame والـ velocity صفر)
+  local lv = tr.CFrame.LookVector
+  local lk = Vector3.new(lv.X, 0, lv.Z)
+  if lk.Magnitude > 0.01 then
+    lk = lk.Unit
+    if st.lastLook and st.lastLookT then
+      local dot = math.clamp(lk:Dot(st.lastLook), -1, 1)
+      rate = math.acos(dot) / math.max(now - st.lastLookT, 1 / 120)
+    end
+    st.lastLook = lk
+    st.lastLookT = now
+  end
+  -- 2) تغيّر اتجاه مشيه
+  local rv = tr.AssemblyLinearVelocity
+  local v = Vector3.new(rv.X, 0, rv.Z)
+  if v.Magnitude > 2 then
+    if st.lastDir and st.lastDirT then
+      local dot = math.clamp(v.Unit:Dot(st.lastDir), -1, 1)
+      moveRate = math.acos(dot) / math.max(now - st.lastDirT, 1 / 120)
+    end
+    st.lastDir = v.Unit
+    st.lastDirT = now
+  else
+    st.lastDir = nil
+  end
+  -- 3) سرعة الدوران من الفيزياء
+  return math.max(rate, moveRate, math.abs(tr.AssemblyAngularVelocity.Y))
+end
+
+-- سرعة الخصم الحقيقية من تاريخ مكانه (آخر 0.25 ثانية): ما تتخربط من اللف
+local function trackTarget(tr, now, st)
+  st = st or G
+  if st.histTr ~= tr or not st.hist then st.hist = {}; st.histTr = tr end
+  local h = st.hist
+  h[#h + 1] = {t = now, p = tr.Position}
+  while #h > 2 and now - h[1].t > 0.25 do table.remove(h, 1) end
+  local first, last = h[1], h[#h]
+  local dtv = last.t - first.t
+  if dtv < 0.04 then return Vector3.zero end
+  local v = (last.p - first.p) / dtv
+  return Vector3.new(v.X, 0, v.Z)
+end
+
+local function grabStep(char, hum, root, now)
+  -- لو يدك على الجويستيك: انت تلعب، وهو يستنى
+  if anyHeld() then G.heldAt = now; grabReset(); clearDrive(); return end
+  -- ترفع يدك = يمشي فوراً
+  if CFG.RELEASE_DELAY > 0 and now - G.heldAt < CFG.RELEASE_DELAY then clearDrive(); return end
+
+  local tr = pickGrabTarget(root)
+  if not tr then grabReset(); clearDrive(); return end
+
+  local me, tp = root.Position, tr.Position
+  local dist = Vector3.new(tp.X - me.X, 0, tp.Z - me.Z).Magnitude
+  local vel = trackTarget(tr, now)
+  local fast = turnRate(tr, now) > CFG.FAST_TURN   -- لف بسرعة → ياخذها أسرع
+  if dist <= CFG.GRAB_RANGE + (fast and 4 or 0) then
+    tryGrab(tr.Parent, tr, char, root, fast and CFG.FAST_GRAB_CD or nil, fast)
+  end
+  if dist <= 1.3 then clearDrive(); return end -- وصل
+
+  local pt, still = interceptPoint(me, tr, math.max(hum.WalkSpeed, 10), vel)
+  local dt = math.min(now - G.lastT, 0.1)
+  G.lastT = now
+  if fast or still or not G.smooth or G.lastTr ~= tr then
+    G.smooth = pt                         -- لف بسرعة / واقف / هدف جديد: مباشرة بدون تنعيم
+  else
+    G.smooth = G.smooth:Lerp(pt, math.clamp(9 * dt, 0, 1)) -- يتحرك: تتبع ناعم ما يبين أوتو
+  end
+  G.lastTr = tr
+  setDrive(G.smooth, "grab")
+end
+
+-- ================= autoTrack (نفس محرك الاوتو قراب، بس يلحق أقرب خصم ويوقف على TRACK_DIST) =================
+local T = {smooth = nil, lastTr = nil, lastT = 0, holding = false}
+local function trackReset()
+  T.smooth = nil; T.lastTr = nil; T.holding = false
+  T.hist = nil; T.histTr = nil; T.lastDir = nil; T.lastLook = nil
+  T.prevVel = nil; T.prevT = nil; T.acc = nil
+end
+local function dropTrack() if D.owner == "track" then clearDrive() end end
+
+local function trackEntries(root)
+  local list = {}
+  for _, p in ipairs(players:GetPlayers()) do
+    if p ~= lp and not isTeammate(p) then
+      local tr = validRoot(p.Character)
+      if tr then list[#list + 1] = {Dist = (tr.Position - root.Position).Magnitude, Root = tr} end
+    end
+  end
+  return list
+end
+
+local function pickTrackTarget(root)
+  local lockedMode = #ST.locked > 0
+  local best, bd = nil, lockedMode and math.huge or CFG.MATCH_RANGE
+  local function consider(p)
+    local tr = validRoot(p.Character)
+    if not tr or tr.Anchored then return end
+    if not lockedMode and math.abs(tr.Position.Y - root.Position.Y) > 12 then return end
+    local d = (tr.Position - root.Position).Magnitude
+    if d < bd then bd = d; best = tr end
+  end
+  if lockedMode then
+    for _, n in ipairs(ST.locked) do
+      local p = players:FindFirstChild(n)
+      if p then consider(p) end
+    end
+  else
+    for _, p in ipairs(players:GetPlayers()) do
+      if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then consider(p) end
+    end
+  end
+  return best
+end
+
+local function trackStep(char, hum, root, now)
+  -- يدك على الجويستيك: انت تلعب
+  if anyHeld() then trackReset(); dropTrack(); return end
+
+  local tr = pickTrackTarget(root)
+  if not tr then trackReset(); dropTrack(); return end
+
+  local me, tp = root.Position, tr.Position
+  local dist = Vector3.new(tp.X - me.X, 0, tp.Z - me.Z).Magnitude
+  local vel = trackTarget(tr, now, T)                       -- سرعته الحقيقية من تاريخ مكانه (ما تتخربط من اللف)
+  if vel.Magnitude > 80 then vel = Vector3.zero end
+  local fast = turnRate(tr, now, T) > CFG.FAST_TURN         -- يلف بسرعة؟
+
+  -- 🎁 يعطيه القنبلة: يحاول من أول ما يدخل المدى، وأسرع لو يلف
+  if dist <= CFG.GRAB_RANGE + (fast and 4 or 0) and not root.Anchored and not CFG.AUTO_WAIT then
+    tryGrab(tr.Parent, tr, char, root, fast and CFG.FAST_GRAB_CD or nil, fast)
+  end
+
+  -- يوقف على TRACK_DIST (2.3) ويرجع يلحقه لو ابتعد، بدون رفرفة
+  local eff_track = math.min(CFG.TRACK_DIST, CFG.ASSIST_RANGE)
+  if T.holding then
+    if dist > eff_track + CFG.RESUME_GAP then T.holding = false end
+  elseif dist <= eff_track then
+    T.holding = true
+  end
+  if T.holding then dropTrack(); return end
+
+  -- تسارع الخصم (لما يغير اتجاهه أو سرعته) من فرق السرعتين
+  local dtA = now - (T.prevT or now)
+  if not T.prevVel or T.lastTr ~= tr or dtA > 0.5 then
+    T.acc = Vector3.zero; T.prevVel = vel; T.prevT = now
+  elseif dtA > 0.05 then
+    T.acc = (T.acc or Vector3.zero) * 0.5 + ((vel - T.prevVel) / dtA) * 0.5
+    T.prevVel = vel; T.prevT = now
+  end
+  local acc = T.acc or Vector3.zero
+  if acc.Magnitude > 40 then acc = acc.Unit * 40 end
+
+  -- توقع: وقت وصولي الحقيقي (المسافة ÷ سرعتي) بدل رقم ثابت، مع التسارع
+  local speed = math.max(hum.WalkSpeed, 10)
+  local lead = math.clamp(dist / speed, 0, CFG.LEAD_MAX * 1.5)
+  local off = vel * lead + acc * (0.5 * lead * lead)
+  if off.Magnitude > 9 then off = off.Unit * 9 end
+  local blend = math.clamp((dist - 3) / 8, 0, 1)            -- قريب: يتجه لمكانه الحالي، بعيد: يعترضه
+  local aim = tp + off * blend
+
+  local dt = math.min(now - T.lastT, 0.1)
+  T.lastT = now
+  local still = vel.Magnitude < 1.5
+  if fast or still or not T.smooth or T.lastTr ~= tr then
+    T.smooth = aim                                          -- لف / واقف / هدف جديد: مباشرة بدون تنعيم
+  else
+    T.smooth = T.smooth:Lerp(aim, math.clamp((CFG.ASSIST_POWER * 0.15) * dt, 0, 1)) -- مبني على ASSIST_POWER عشان يلحق اللفّات
+  end
+  T.lastTr = tr
+  setDrive(T.smooth, "track")
+end
+
+-- ================= 🏃 Runner (يهرب من الخصم وانت ماسك القنبلة) =================
+local R = {prevPos = {}, prevT = {}, lastDir = nil}
+
+local function runnerVelocity(tr)
+    local now = os.clock()
+    local pp, pt = R.prevPos[tr], R.prevT[tr]
+    R.prevPos[tr] = tr.Position; R.prevT[tr] = now
+    if pp and pt and now - pt > 0 and now - pt < 0.5 then
+        return (tr.Position - pp) / (now - pt)
+    end
+    return tr.AssemblyLinearVelocity
+end
+
+local RUNNER_LEAD   = 0.65   -- ثواني نتوقع فيها حركة الخصم
+local RUNNER_SPEED  = 24
+local RUNNER_SINE   = 0.55   -- مقدار الحركة الجانبية (تخلي المسار غير مستقيم)
+
+-- ── Bomb Phase constants (مضافة v29) ──
+local BP_WALL_DIST   = 2.5   -- راي خلف اللاعب: لو جدار أقرب من كذا → اهرب
+local BP_TRIGGER_T   = 3     -- عداد القنبلة: تبدأ الـ phases
+local BP_TRIGGER_D   = 5     -- الخصم لازم أقرب من كذا عشان t=3 تشتغل
+local BP_BACK_DIST   = 3     -- مسافة ظهر اللاعب عن الخصم عند t=3
+local BP_MID_DIST    = 1.5   -- مسافة عند t=2.5
+local HOLD_DIST      = 3.4   -- مسافة الهولد (ستوديو) من الخصم: ما يلزق فيه
+local HOLD_TOL       = 0.25  -- هامش ضيق: يتحرك بس لو خرج عن ±0.25 (كان 0.6 → رفرفة)
+local BP_SPIN_STEPS  = 30    -- خطوات دوران الكاميرا (30 × 12° = 360)
+local BP_SPIN_DELAY  = 0.010 -- ثانية بين كل خطوة (سريع جداً)
+local bp_spinDone    = false  -- دوران مرة وحدة بس لكل t≤1
+
+-- ── قراءة عداد القنبلة (نفس منطق Holder.lua) ──
+local function getBombTime_asta()
+  for _, p in pairs(Players:GetPlayers()) do
+    if p.Character then
+      for _, obj in pairs(p.Character:GetDescendants()) do
+        if obj:IsA("TextLabel") or obj:IsA("TextBox") then
+          local num = tonumber(obj.Text:match("(%d+%.?%d*)"))
+          if num and num <= 60 then return num end
+        end
+      end
+    end
+  end
+  for _, obj in pairs(workspace:GetDescendants()) do
+    if obj:IsA("TextLabel") or obj:IsA("TextBox") then
+      local num = tonumber(obj.Text:match("(%d+%.?%d*)"))
+      if num and num <= 60 then return num end
+    end
+  end
+  return nil
+end
+
+-- ── wall escape: راي خلف اللاعب، لو جدار قريب يرجع اتجاه الهروب ──
+local function wallEscape_asta(root, enemy_root)
+  local to_enemy = enemy_root.Position - root.Position
+  to_enemy = Vector3.new(to_enemy.X, 0, to_enemy.Z)
+  if to_enemy.Magnitude < 0.1 then return nil end
+  local back_dir = -to_enemy.Unit
+  local rp = RaycastParams.new()
+  rp.FilterDescendantsInstances = {lp.Character}
+  rp.FilterType = Enum.RaycastFilterType.Exclude
+  local result = workspace:Raycast(root.Position, back_dir * BP_WALL_DIST, rp)
+  if result then return to_enemy.Unit end
+  return nil
+end
+
+-- ── دوران اللاعب حول نفسه مرتين (720°) بسرعة عالية ──
+-- يبدأ وظهره للخصم، يدور مرتين، يرجع ظهره للخصم
+local function camSpin_asta(root, enemy_root)
+  if bp_spinDone then return end
+  bp_spinDone = true
+  task.spawn(function()
+    local TOTAL_DEG = 720          -- مرتين كاملتين
+    local STEPS     = 48           -- 48 خطوة × 15° = 720
+    local STEP_WAIT = 0.008        -- سريع جداً (~120fps)
+    -- زاوية البداية: ظهر اللاعب للخصم
+    local base_angle = 0
+    if enemy_root and root and root.Parent then
+      local to_e = enemy_root.Position - root.Position
+      local flat  = Vector3.new(to_e.X, 0, to_e.Z)
+      if flat.Magnitude > 0.1 then
+        -- ظهر = يبص عكس الخصم → LookVector = -flat.Unit
+        base_angle = math.atan2(-flat.Unit.X, -flat.Unit.Z)
+      end
+    end
+    for i = 1, STEPS do
+      if not root or not root.Parent then break end
+      local rad = base_angle + math.rad(i * (TOTAL_DEG / STEPS))
+      pcall(function()
+        root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, rad, 0)
+      end)
+      task.wait(STEP_WAIT)
+    end
+    -- يثبّت الظهر للخصم بعد الدوران
+    if enemy_root and root and root.Parent then
+      local to_e = enemy_root.Position - root.Position
+      local flat  = Vector3.new(to_e.X, 0, to_e.Z)
+      if flat.Magnitude > 0.1 then
+        pcall(function()
+          root.CFrame = CFrame.new(root.Position,
+            Vector3.new(root.Position.X - flat.Unit.X, root.Position.Y, root.Position.Z - flat.Unit.Z))
+        end)
+      end
+    end
+  end)
+end
+
+-- ── كشف جدار بين موقعين (يُستخدم في Runner + AUTO) ──
+local function wallBetween(from, to, filterList)
+    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    if flat.Magnitude < 0.5 then return false end
+    local rp = RaycastParams.new()
+    rp.FilterDescendantsInstances = filterList or {}
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local hit = workspace:Raycast(from, flat.Unit * (flat.Magnitude - 0.5), rp)
+    return hit ~= nil and hit.Instance.CanCollide
+end
+
+-- حالة الرنر الجديد
+local RN = {holdStartT = nil, hasHeld = false}
+
+local function runnerStep(char, hum, root, now)
+    if anyHeld() then R.lastDir = nil; bp_spinDone = false; RN.holdStartT = nil; RN.hasHeld = false; clearDrive(); return end
+
+    -- أقرب خصم
+    local nearest, nd = nil, math.huge
+    for _, p in ipairs(players:GetPlayers()) do
+        if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then
+            local tr = validRoot(p.Character)
+            if tr then
+                local d = (tr.Position - root.Position).Magnitude
+                if d < nd then nd = d; nearest = tr end
+            end
+        end
+    end
+    if not nearest then clearDrive(); return end
+
+    local me = root.Position
+    local iHoldBomb = false
+    for _, it in ipairs(char:GetChildren()) do
+        if it:IsA("Tool") then iHoldBomb = true; break end
+    end
+
+    -- ── كشف جدار حول الخصم (سريع): راي 8 اتجاهات بمسافة 2.5 وحدة ──
+    local function enemyNearWall(ePos, eChar)
+        local rp_w = RaycastParams.new()
+        rp_w.FilterDescendantsInstances = {lp.Character, eChar}
+        rp_w.FilterType = Enum.RaycastFilterType.Exclude
+        for _, ang in ipairs({0, math.pi/4, math.pi/2, 3*math.pi/4, math.pi, -3*math.pi/4, -math.pi/2, -math.pi/4}) do
+            local d = Vector3.new(math.cos(ang), 0, math.sin(ang))
+            local hit = workspace:Raycast(ePos, d * 2.5, rp_w)
+            if hit and hit.Instance.CanCollide then return true end
+        end
+        return false
+    end
+
+    -- ── القنبلة مو معك: هروب ذكي مع تسحيبات ──
+    if not iHoldBomb then
+        RN.holdStartT = nil
+        RN.hasHeld = false
+
+        local flat_e = Vector3.new(nearest.Position.X - me.X, 0, nearest.Position.Z - me.Z)
+
+        -- ① لو الخصم قريب من جدار → ابتعد فوراً بغض النظر عن المسافة
+        if enemyNearWall(nearest.Position, nearest.Parent) then
+            hum.WalkSpeed = RUNNER_SPEED
+            local awayDir = flat_e.Magnitude > 0.1 and -flat_e.Unit or Vector3.new(1, 0, 0)
+            setDrive(me + awayDir * 8, "runner")
+            return
+        end
+
+        -- ② لو الخصم أقرب من 3 وحدات → اهرب 4 وحدات بعيد فوراً (بدون تنعيم)
+        if nd < 3 then
+            hum.WalkSpeed = RUNNER_SPEED
+            local awayDir = flat_e.Magnitude > 0.1 and -flat_e.Unit or Vector3.new(1, 0, 0)
+            local steerAway = STEER.around(me, awayDir, D.flip)
+            if steerAway then awayDir = steerAway end
+            R.lastDir = awayDir
+            setDrive(me + awayDir * 4, "runner")
+            return
+        end
+
+        -- ③ هروب ذكي مع تسحيبات قطرية عشوائية (بين الأمام ويمين أو بين الأمام ويسار)
+        local vel = runnerVelocity(nearest)
+        local flatVel = Vector3.new(vel.X, 0, vel.Z)
+        if flatVel.Magnitude > 80 then flatVel = Vector3.zero end
+        local futurePos = nearest.Position + flatVel * RUNNER_LEAD
+        local away = Vector3.new(me.X - futurePos.X, 0, me.Z - futurePos.Z)
+        if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+        away = away.Unit
+        local side = Vector3.new(-away.Z, 0, away.X)
+        -- التسحيبة القطرية: زاوية بين 30° و60° (بين الأمام والجانب)
+        -- تتغير عشوائياً كل ~0.5 ثانية بين يمين وشمال
+        local dashPhase = math.floor(now * 2.0)
+        -- العشوائية: نستخدم sin بزاوية كبيرة عشان ما يكون منتظم
+        local dashSign = math.sin(dashPhase * 1.7 + 0.9) >= 0 and 1 or -1
+        -- الزاوية بين 35° و55° (قطري مائل، مو جانب خالص)
+        local diagAmt = 0.7 + math.abs(math.sin(dashPhase * 2.3)) * 0.3  -- بين 0.7 و1.0
+        -- الأمام دايم موجود (وزن 1) + الجانب بوزن القطري
+        local escapeDir = (away + side * dashSign * diagAmt)
+        if escapeDir.Magnitude > 0.01 then escapeDir = escapeDir.Unit end
+        -- تنعيم خفيف
+        if R.lastDir and escapeDir:Dot(R.lastDir) > -0.3 then
+            local sm = R.lastDir:Lerp(escapeDir, 0.35)
+            if sm.Magnitude > 0.01 then escapeDir = sm.Unit end
+        end
+        R.lastDir = escapeDir
+        hum.WalkSpeed = RUNNER_SPEED
+        setDrive(me + escapeDir * 20, "runner")
+        return
+    end
+
+    -- ── القنبلة معك: يمشي للخصم والخصم دايم على يمين لاعبك ──
+    local flat_to = Vector3.new(nearest.Position.X - me.X, 0, nearest.Position.Z - me.Z)
+    local toEnemy_r = flat_to.Magnitude > 0.1 and flat_to.Unit or Vector3.new(1, 0, 0)
+
+    -- يدير نظر اللاعب 90° لليسار عن الخصم (الخصم يصير على يمينه)
+    local lookDir_r = Vector3.new(0,1,0):Cross(toEnemy_r)
+    if lookDir_r.Magnitude > 0.01 then
+        lookDir_r = lookDir_r.Unit
+        pcall(function()
+            local targetCF = CFrame.new(root.Position,
+                Vector3.new(root.Position.X + lookDir_r.X, root.Position.Y, root.Position.Z + lookDir_r.Z))
+            root.CFrame = root.CFrame:Lerp(targetCF, 0.18)
+        end)
+    end
+
+    -- الحركة مباشرة نحو الخصم بـ STEER
+    local steerDir = STEER.around(me, toEnemy_r, D.flip)
+    hum.WalkSpeed = 32
+    setDrive(me + steerDir * 10, "runner")
+    -- يحاول يعطيه القنبلة لما يقترب
+    if nd <= CFG.GRAB_RANGE + 2 then
+        pcall(tryGrab, nearest.Parent, nearest, char, root)
+    end
+end
+
+-- ================= AUTO PLAYER (يلعب القيم كله: هروب / اخذ / تتبع) =================
+-- ماسك القنبلة (مو انا اللي اخذتها) → TRACK يسلّمها فوراً
+-- الخصم ماسكها → ESCAPE: يهرب لجهة الخصم ما يلحقه فيها
+-- لما يوصل عداد القنبلة AUTO_FLEE_UNTIL (3): لو ما يقدر يهرب / الخصم يختصر → GRAB
+-- لما يوصل AUTO_GRAB_AT (2): لو الخصم جاي يعطيني → GRAB (ياخذها)
+-- بعد ما ياخذها: TRACK يلحق الخصم ويسلّمها على AUTO_GIVE_AT (1) ثم يرجع يهرب
+ST.auto = false
+ST.autoCfg = {grab = {}, runner = {}, track = {}}   -- nil = AUTO (يلعب افتراضي)
+ST.speed = false
+ST.speedVal = 1
+CFG.AUTO_FLEE_UNTIL = 0       -- 0 = ما ياخذ ابداً (يكمل هروب). حط رقم من الاعدادات لو تبيه ياخذ على ثانية معيّنة
+CFG.AUTO_GRAB_AT = 0          -- 0 = ما ياخذ لو الخصم جاي يعطيه (يكمل هروب)
+CFG.AUTO_ALLOW_EST = false      -- false: ما ياخذ على ثانية معيّنة إلا لو قرأ العدّاد فعلاً (التقدير ممكن يغلط ويروح للخصم بدري)
+CFG.AUTO_NOBACK = 2           -- بعد ما سلّمتها: لو العدّاد <= هالرقم والخصم ما يقدر يرجعها = يكمل هروب
+CFG.AUTO_GIVE_AT = 1          -- بعد ما ياخذها: يسلّمها للخصم على هالثانية
+CFG.AUTO_TAKE_RANGE = 8       -- الرنر (4..1): ياخذ بس لو الخصم أقرب من كذا ستوديو، وإلا يكمل هروب (جرّب 11 لو تبيه يروح أبعد)
+CFG.AUTO_GIVE_RANGE = 7       -- الخصم أقرب من كذا = يقدر يعطيني
+CFG.AUTO_ASSUME_TIME = 10     -- لو ما قدر يقرأ العداد: يفترض 10 ثواني من لحظة ما صارت مع الخصم
+CFG.AUTO_MARGIN = 0.85        -- الخصم لازم يحتاج اكثر من (وقت القنبلة × هذا) عشان نعتبر الهروب ناجح
+CFG.AUTO_ENEMY_SPEED = 16     -- سرعة الخصم الافتراضية لو ما قدر يقيسها
+CFG.AUTO_WAIT = false
+local AUTO = {mode = "IDLE", status = "", active = false, dir = nil, dirUntil = 0, modeUntil = 0,
+  holderChar = nil, holderT0 = 0, timer = nil, timerAt = 0, tv = nil, tvAt = 0, tsrc = "est",
+  cand = {}, candAt = 0, planGive = false, reason = nil, say = nil, sayKey = "", lastSay = 0,
+  hChar = nil, hd = 0, hdT = 0, closing = 0, takenBy = nil, esc = nil, escAt = 0, retreatUntil = 0, gave = false,
+  holdStartT = nil, hasHeld = false}
+AUTO.vel = setmetatable({}, {__mode = "k"})
+local AUTO_TEXT = {ESCAPE = "هروب", GRAB = "اخذ القنبلة", TRACK = "تتبع وتسليم", IDLE = "انتظار", MANUAL = "انت تتحكم"}
+
+-- ── قراءة وقت القنبلة ──
+local function autoParse(s)
+  if type(s) ~= "string" then return nil end
+  s = (s:gsub("<[^>]->", ""))
+  local m, sc = s:match("^%s*(%d+):(%d%d)%s*$")
+  if m then return tonumber(m) * 60 + tonumber(sc) end
+  local n = s:match("^%s*(%d+%.?%d*)%s*[sS]?%s*$")
+  return n and tonumber(n) or nil
+end
+local TIME_WORDS = {"time", "timer", "fuse", "countdown", "bomb", "sec"}
+local function timeName(n)
+  n = tostring(n):lower()
+  for _, w in ipairs(TIME_WORDS) do
+    if n:find(w, 1, true) then return true end
+  end
+  return false
+end
+local function autoScanRoot(inst)
+  local best
+  pcall(function()
+    for k, v in pairs(inst:GetAttributes()) do
+      if type(v) == "number" and timeName(k) and v >= 0 and v <= 120 then best = best or v end
+    end
+    for _, d in ipairs(inst:GetDescendants()) do
+      if d:IsA("NumberValue") or d:IsA("IntValue") then
+        if timeName(d.Name) and d.Value >= 0 and d.Value <= 120 then best = best or d.Value end
+      elseif d:IsA("TextLabel") then
+        local v = autoParse(d.Text)
+        if v and v <= 120 and reallyVisible(d) then best = best or v end
+      end
+    end
+  end)
+  return best
+end
+-- عداد ظاهر على الشاشة: نلقى النص الرقمي اللي ينزل مع الوقت
+local function autoGuiTimer(now)
+  if now - AUTO.candAt < 0.3 then return AUTO.timer end
+  AUTO.candAt = now
+  local best, bestScore
+  pcall(function()
+    local pg = lp:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local seen = {}
+    for _, d in ipairs(pg:GetDescendants()) do
+      if d:IsA("TextLabel") then
+        local v = autoParse(d.Text)
+        if v and v <= 120 and not d.Text:match("^%s*%d+%s*%-%s*%d+%s*$") then
+          local own = false
+          for _, g in ipairs(guis) do
+            if d:IsDescendantOf(g) then own = true; break end
+          end
+          if not own and reallyVisible(d) then
+            seen[d] = true
+            local c = AUTO.cand[d]
+            if not c then
+              c = {v = v, dec = 0}
+              AUTO.cand[d] = c
+            else
+              if v < c.v - 0.001 then c.dec = math.min(c.dec + 1, 8)
+              elseif v > c.v + 0.001 then c.dec = math.max(c.dec - 1, 0) end
+              c.v = v
+            end
+            local named = timeName(d.Name) or (d.Parent ~= nil and timeName(d.Parent.Name))
+            if c.dec >= 2 or named then
+              local score = c.dec + (named and 3 or 0)
+              if not bestScore or score > bestScore or (score == bestScore and v < best) then
+                best, bestScore = v, score
+              end
+            end
+          end
+        end
+      end
+    end
+    for d in pairs(AUTO.cand) do
+      if not seen[d] then AUTO.cand[d] = nil end
+    end
+  end)
+  AUTO.timer = best
+  return best
+end
+local function autoBombTime(holderChar, now)
+  if now - AUTO.tvAt < 0.2 and AUTO.tv then return AUTO.tv end
+  AUTO.tvAt = now
+  local v
+  if holderChar then
+    local b = findBomb(holderChar)
+    if b then v = autoScanRoot(b) end
+    v = v or autoScanRoot(holderChar)
+  end
+  v = v or autoGuiTimer(now)
+  if v then
+    AUTO.tsrc = "read"
+    AUTO.tv = v
+  else
+    AUTO.tsrc = "est"
+    AUTO.tv = math.max(CFG.AUTO_ASSUME_TIME - (now - AUTO.holderT0), 0.5)
+  end
+  return AUTO.tv
+end
+
+-- ── أدوات الحركة ──
+local function autoVel(tr, now)
+  local s = AUTO.vel[tr]
+  if not s then
+    AUTO.vel[tr] = {p = tr.Position, t = now, v = Vector3.zero}
+    return Vector3.zero
+  end
+  local dt = now - s.t
+  if dt >= 0.05 then
+    local v = (tr.Position - s.p) / dt
+    v = Vector3.new(v.X, 0, v.Z)
+    if v.Magnitude > 80 then v = Vector3.zero end
+    s.v = s.v:Lerp(v, 0.5)
+    s.p = tr.Position
+    s.t = now
+  end
+  return s.v
+end
+local function autoFree(me, dir, maxL)
+  local shortest = maxL
+  for _, yOff in ipairs({0, -2}) do
+    local o = Vector3.new(me.X, me.Y + yOff, me.Z)
+    local hit = workspace:Raycast(o, dir * maxL, rayParams)
+    if hit and hit.Instance.CanCollide then shortest = math.min(shortest, hit.Distance) end
+  end
+  return shortest
+end
+local function autoGround(p)
+  return workspace:Raycast(p + Vector3.new(0, 3, 0), Vector3.new(0, -30, 0), rayParams) ~= nil
+end
+
+-- يختار أحسن اتجاه هروب: بعيد عن الخصم (بعد ما نتوقع انه يلحقني)، مفتوح قدامه، وفيه ارض
+local function autoEscape(root, hum, threats, away)
+  local me = root.Position
+  local speed = math.max(hum.WalkSpeed, 10)
+  local bestDir, bestScore, bestFree, bestGap = nil, -1e9, 0, 0
+  for i = 0, 15 do
+    local ang = i * math.pi / 8
+    local dir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+    local free = autoFree(me, dir, 26)
+    local score = math.min(free, 26) * 0.9
+    if free < 5 then score = score - 60 end
+    if free < 12 then score = score - (12 - free) * 2.5 end       -- لا تلزق بالحيطة
+    do  -- نهاية الطريق: لازم يبقى منها مخرج (ما نوقف بزاوية)
+      local endP = me + dir * math.max(math.min(free - 2, 12), 0)
+      local room = 0
+      for _, a in ipairs({0, 1.05, -1.05}) do
+        local dd = Vector3.new(dir.X * math.cos(a) - dir.Z * math.sin(a), 0, dir.X * math.sin(a) + dir.Z * math.cos(a))
+        room = math.max(room, steerClear(endP, dd, 10))
+      end
+      if room < 6 then score = score - 25 end
+    end
+    if away then score = score + dir:Dot(away) * 30 end           -- رجوع لورا بعد التسليم
+    if not autoGround(me + dir * math.min(8, free)) then score = score - 200
+    elseif not autoGround(me + dir * math.min(16, free)) then score = score - 40 end
+    local gapHolder = 1e9
+    for _, th in ipairs(threats) do
+      -- لو الخصم ورا جدار: نعتبره أقرب (يقدر يطلع بسرعة من أي ركن)
+      local toTh = Vector3.new(th.pos.X - me.X, 0, th.pos.Z - me.Z)
+      local thDist = toTh.Magnitude
+      local wallBetween = false
+      if thDist > 0.5 then
+        local hit = workspace:Raycast(
+          Vector3.new(me.X, me.Y, me.Z),
+          toTh.Unit * math.min(thDist, 60),
+          rayParams
+        )
+        wallBetween = hit ~= nil and hit.Instance.CanCollide
+      end
+      -- لو فيه جدار: نقلّص المسافة الفعلية بـ 40% (يبدو أقرب في الحساب → score أسوأ ناحيته)
+      local effectiveDist = wallBetween and thDist * 0.6 or thDist
+      local effectivePos = wallBetween
+        and (me + (toTh.Magnitude > 0.1 and toTh.Unit or Vector3.zero) * effectiveDist)
+        or th.pos
+      for _, tau in ipairs({0.7, 1.6}) do
+        local run = math.min(speed * tau, math.max(free - 1.5, 0))
+        local myF = me + dir * run
+        local toMe = Vector3.new(myF.X - effectivePos.X, 0, myF.Z - effectivePos.Z)
+        local reach = math.min(th.speed * tau, toMe.Magnitude)
+        local eF = effectivePos + (toMe.Magnitude > 0.1 and toMe.Unit or Vector3.zero) * reach
+        local gap = Vector3.new(myF.X - eF.X, 0, myF.Z - eF.Z).Magnitude
+        score = score + gap * th.w * (tau > 1 and 1.4 or 1)
+        if th.holder and tau > 1 then gapHolder = math.min(gapHolder, gap) end
+      end
+    end
+    if AUTO.dir then score = score + dir:Dot(AUTO.dir) * 6 end
+    if score > bestScore then
+      bestScore, bestDir, bestFree = score, dir, free
+      bestGap = gapHolder < 1e8 and gapHolder or 99
+    end
+  end
+  return bestDir, bestFree, bestGap
+end
+
+local function autoSetStatus(mode, T)
+  AUTO.mode = mode
+  local s = AUTO_TEXT[mode] or mode
+  if T and (mode == "ESCAPE" or mode == "GRAB" or mode == "TRACK") then
+    s = s .. "   |   " .. string.format("%.1f", T) .. (AUTO.tsrc == "est" and "~" or "") .. "s"
+  end
+  AUTO.status = s
+end
+
+local function autoSay(key, text)
+  local now = os.clock()
+  if key == AUTO.sayKey then return end
+  if now - AUTO.lastSay < 0.5 then return end
+  AUTO.sayKey, AUTO.lastSay = key, now
+  if AUTO.say then pcall(AUTO.say, text) end
+end
+
+-- يبدأ نظيف لحظة التفعيل (الرنر / الاوتو): ما يورّث حالة قديمة ولا ينتظر
+local function autoResetState()
+  AUTO.holderChar, AUTO.holderT0, AUTO.tv, AUTO.tvAt = nil, 0, nil, 0
+  AUTO.hChar, AUTO.hd, AUTO.hdT, AUTO.closing = nil, 0, 0, 0
+  AUTO.esc, AUTO.escAt, AUTO.retreatUntil = nil, 0, 0
+  AUTO.posH, AUTO.unstickUntil = nil, 0
+  AUTO.dir, AUTO.mode, AUTO.modeUntil = nil, "IDLE", 0
+  AUTO.planGive, AUTO.takenBy, AUTO.reason = false, nil, nil
+  AUTO.holdStartT, AUTO.hasHeld = nil, false
+  AUTO.status = "..."
+  CFG.AUTO_WAIT = false
+  trackReset(); grabReset(); assistReset(); clearDrive()
+end
+
+local function autoStep(char, hum, root, now)
+  AUTO.active = true
+  CFG.AUTO_WAIT = false
+  if anyHeld() then
+    trackReset(); grabReset(); clearDrive()
+    autoSetStatus("MANUAL")
+    return
+  end
+  if not matchGate() then
+    trackReset(); grabReset(); clearDrive()
+    autoSetStatus("IDLE")
+    return
+  end
+
+  local me = root.Position
+  local hold = false
+  for _, it in ipairs(char:GetChildren()) do
+    if it:IsA("Tool") then hold = true; break end
+  end
+
+  if hold and not AUTO.wasHold then AUTO.holdStartT = now end     -- لحظة ما صارت القنبلة معي
+  AUTO.wasHold = hold
+
+  -- الخصوم
+  local enemies, holder = {}, nil
+  for _, p in ipairs(players:GetPlayers()) do
+    if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then
+      local tr = validRoot(p.Character)
+      if tr and not tr.Anchored then
+        local d = Vector3.new(tr.Position.X - me.X, 0, tr.Position.Z - me.Z).Magnitude
+        if d <= 120 then
+          local v = autoVel(tr, now)
+          local e = {pos = tr.Position, d = d, speed = v.Magnitude > 6 and v.Magnitude or CFG.AUTO_ENEMY_SPEED,
+            w = 0.3, holder = false, char = p.Character}
+          if hasBomb(p.Character) and (not holder or d < holder.d) then holder = e end
+          enemies[#enemies + 1] = e
+        end
+      end
+    end
+  end
+
+  local holderChar = hold and char or (holder and holder.char) or nil
+  if holderChar ~= AUTO.holderChar then
+    AUTO.holderChar = holderChar
+    AUTO.holderT0 = now
+    AUTO.tv = nil
+  end
+
+  -- ── ماسك القنبلة: فوراً للخصم بدون مراوغة ──
+  if hold then
+    AUTO.gave = false
+    local T = autoBombTime(char, now)
+
+    -- أقرب خصم
+    local nearRoot_h, nearDist_h = nil, math.huge
+    for _, p in ipairs(players:GetPlayers()) do
+      if p ~= lp and not isTeammate(p) and not isGreenTeammate(p) then
+        local tr = validRoot(p.Character)
+        if tr then
+          local d = Vector3.new(tr.Position.X - me.X, 0, tr.Position.Z - me.Z).Magnitude
+          if d < nearDist_h then nearDist_h = d; nearRoot_h = tr end
+        end
+      end
+    end
+    if not nearRoot_h then clearDrive(); return end
+
+    local flat_h = Vector3.new(nearRoot_h.Position.X - me.X, 0, nearRoot_h.Position.Z - me.Z)
+
+    -- كشف جدار حول الخصم (8 أشعة، 2.5 وحدة)
+    local function enemyNearWallAuto(ePos, eChar)
+      local rp_w = RaycastParams.new()
+      rp_w.FilterDescendantsInstances = {char, eChar}
+      rp_w.FilterType = Enum.RaycastFilterType.Exclude
+      for _, ang in ipairs({0, math.pi/4, math.pi/2, 3*math.pi/4, math.pi, -3*math.pi/4, -math.pi/2, -math.pi/4}) do
+        local dd = Vector3.new(math.cos(ang), 0, math.sin(ang))
+        local hit = workspace:Raycast(ePos, dd * 2.5, rp_w)
+        if hit and hit.Instance.CanCollide then return true end
+      end
+      return false
+    end
+
+    local toEnemy_h = flat_h.Magnitude > 0.1 and flat_h.Unit or Vector3.new(1,0,0)
+
+    -- ── دالة: ظهر اللاعب للخصم (مثل Holder.lua) ──
+    local function faceBackToEnemy()
+      if flat_h.Magnitude > 0.1 then
+        pcall(function()
+          -- ظهر = نظر عكس الخصم
+          local backLook = Vector3.new(me.X - nearRoot_h.Position.X, 0, me.Z - nearRoot_h.Position.Z).Unit
+          local targetCF = CFrame.new(root.Position,
+            Vector3.new(root.Position.X + backLook.X, root.Position.Y, root.Position.Z + backLook.Z))
+          root.CFrame = root.CFrame:Lerp(targetCF, 0.25)
+        end)
+      end
+    end
+
+    -- ── دالة: وجه اللاعب للخصم ──
+    local function faceToEnemy()
+      if flat_h.Magnitude > 0.1 then
+        pcall(function()
+          local targetCF = CFrame.new(root.Position,
+            Vector3.new(nearRoot_h.Position.X, root.Position.Y, nearRoot_h.Position.Z))
+          root.CFrame = root.CFrame:Lerp(targetCF, 0.25)
+        end)
+      end
+    end
+
+    -- ── دوال اتجاه الوجه ──
+
+    -- ظهرك للخصم (يدير نظره عكس الخصم = الظهر يصير ناحيته)
+    local function faceBackToEnemy()
+      if flat_h.Magnitude > 0.1 then
+        pcall(function()
+          local backLook = Vector3.new(me.X - nearRoot_h.Position.X, 0, me.Z - nearRoot_h.Position.Z).Unit
+          local targetCF = CFrame.new(root.Position,
+            Vector3.new(root.Position.X + backLook.X, root.Position.Y, root.Position.Z + backLook.Z))
+          root.CFrame = root.CFrame:Lerp(targetCF, 0.3)
+        end)
+      end
+    end
+
+    -- وجهك للخصم
+    local function faceToEnemy()
+      if flat_h.Magnitude > 0.1 then
+        pcall(function()
+          local targetCF = CFrame.new(root.Position,
+            Vector3.new(nearRoot_h.Position.X, root.Position.Y, nearRoot_h.Position.Z))
+          root.CFrame = root.CFrame:Lerp(targetCF, 0.3)
+        end)
+      end
+    end
+
+    -- ── شرط تفعيل الهولد: أنت ماسك القنبلة والوقت 3 أو أقل ──
+    local holdActive = T and T <= 3
+
+    -- ── ثانية 1: وجهك للخصم وتعطيه القنبلة — يفضل يحاول لحد ما يتأكد إنه أعطاها ──
+    if holdActive and T <= 1 then
+      AUTO.holdStartT = nil
+      hum.WalkSpeed = 32
+      faceToEnemy()
+      -- لو القنبلة لسا معاه: يقرب ويكرر tryGrab
+      if hasBomb(char) then
+        if nearDist_h > HOLD_DIST then
+          local steerDir_h = STEER.around(me, toEnemy_h, nil)
+          setDrive(me + steerDir_h * 10, "auto")
+        else
+          -- وصل للمسافة: يلمس كل فريم حتى تنتقل
+          clearDrive()
+        end
+        pcall(tryGrab, nearRoot_h.Parent, nearRoot_h, char, root)
+        autoSetStatus("TRACK", T)
+        autoSay("holder_give", "أعطيها — أتأكد إنه أخذها")
+        return
+      else
+        -- القنبلة انتقلت فعلاً → ابدأ الهروب فوراً
+        AUTO.gave = true
+        AUTO.holdStartT = nil
+        AUTO.hasHeld = true
+      end
+      return
+    end
+
+    -- ── ثانية 2→1: ظهرك للخصم، نفس مسافة الهولد (بدون لزق) ──
+    if holdActive and T <= 2 then
+      AUTO.holdStartT = nil
+      hum.WalkSpeed = 32
+      faceBackToEnemy()
+      if nearDist_h > HOLD_DIST + HOLD_TOL then
+        local steerDir_h = STEER.around(me, toEnemy_h, nil)  -- nil = بدون D.flip
+        setDrive(me + steerDir_h * 10, "auto")
+      elseif nearDist_h < HOLD_DIST - HOLD_TOL then
+        local awayDir_h = flat_h.Magnitude > 0.1 and -flat_h.Unit or Vector3.new(1,0,0)
+        local steerAway_h = STEER.around(me, awayDir_h, nil)
+        setDrive(me + steerAway_h * 2, "auto")  -- كانت 5: خُففت عشان ما يطير بعيد
+      else
+        clearDrive()
+        pcall(function() hum:MoveTo(me + Vector3.new(0.1, 0, 0)) end)
+      end
+      autoSetStatus("TRACK", T)
+      autoSay("hold_close", "ظهري له — على مسافة " .. HOLD_DIST)
+      return
+    end
+
+    -- ── ثانية 3→2: ظهرك للخصم، على مسافة HOLD_DIST، تقرب لو بعد وتبعد لو قرب ──
+    if holdActive and T <= 3 then
+      AUTO.holdStartT = nil
+      hum.WalkSpeed = 24
+      faceBackToEnemy()
+      if nearDist_h > HOLD_DIST + HOLD_TOL then
+        local steerDir_h = STEER.around(me, toEnemy_h, nil)  -- nil = بدون D.flip
+        setDrive(me + steerDir_h * 10, "auto")
+      elseif nearDist_h < HOLD_DIST - HOLD_TOL then
+        local awayDir_h = flat_h.Magnitude > 0.1 and -flat_h.Unit or Vector3.new(1,0,0)
+        local steerAway_h = STEER.around(me, awayDir_h, nil)  -- nil = بدون D.flip
+        setDrive(me + steerAway_h * 2, "auto")  -- كانت 5: خُففت عشان ما يطير بعيد
+      else
+        clearDrive()
+        pcall(function() hum:MoveTo(me + Vector3.new(0.1, 0, 0)) end)
+      end
+      autoSetStatus("TRACK", T)
+      autoSay("hold_mid", "ظهري للخصم — أحافظ على المسافة")
+      return
+    end
+
+    -- هولد ثانية بعد الأخذ (الحالة العادية خارج نطاق الهولد)
+    if AUTO.holdStartT then
+      if now - AUTO.holdStartT < CFG.TAKE_PAUSE then
+        pcall(function() hum:MoveTo(me) end)
+        clearDrive()
+        autoSetStatus("TRACK", T)
+        autoSay("take_pause", "أخذتها — وقفة قصيرة")
+        return
+      else
+        AUTO.holdStartT = nil
+        AUTO.hasHeld = true
+      end
+    end
+
+    -- الخصم قريب من جدار → ابتعد فوراً
+    if enemyNearWallAuto(nearRoot_h.Position, nearRoot_h.Parent) then
+      hum.WalkSpeed = 32
+      local awayDir_h = flat_h.Magnitude > 0.1 and -flat_h.Unit or Vector3.new(1,0,0)
+      setDrive(me + awayDir_h * 8, "auto")
+      autoSetStatus("TRACK", T)
+      return
+    end
+
+    -- الحالة العادية: للخصم والخصم على يمين لاعبك
+    hum.WalkSpeed = 32
+    local lookDir_h = Vector3.new(0,1,0):Cross(toEnemy_h)
+    if lookDir_h.Magnitude > 0.01 then
+      lookDir_h = lookDir_h.Unit
+      pcall(function()
+        local targetCF = CFrame.new(root.Position,
+          Vector3.new(root.Position.X + lookDir_h.X, root.Position.Y, root.Position.Z + lookDir_h.Z))
+        root.CFrame = root.CFrame:Lerp(targetCF, 0.18)
+      end)
+    end
+    local steerDir_h2 = STEER.around(me, toEnemy_h, D.flip)
+    setDrive(me + steerDir_h2 * 10, "auto")
+    if nearDist_h <= CFG.GRAB_RANGE + 2 then
+      pcall(tryGrab, nearRoot_h.Parent, nearRoot_h, char, root)
+    end
+    autoSetStatus("TRACK", T)
+    autoSay("track", "القنبلة معي — أروح للخصم")
+    return
+  end
+
+  -- مو ماسكها
+  if AUTO.mode == "TRACK" then
+    autoSay("gave", "سلّمتها — أكمل هروب")
+    AUTO.gave = true                  -- سلّمتها أنا: ما أرجع آخذها لو الخصم ما يقدر يرجعها
+    AUTO.retreatUntil = now + 1.0     -- بعد التسليم: يرجع لورا شوي عشان ما يرجّعها لي
+    AUTO.esc = nil
+  end
+  AUTO.planGive = false
+  if AUTO.mode ~= "GRAB" then AUTO.takenBy = nil end
+  if not holder then
+    AUTO.gave = false
+    trackReset(); grabReset(); clearDrive()
+    AUTO.hChar = nil
+    autoSetStatus("IDLE")
+    return
+  end
+  holder.holder = true
+  holder.w = 1
+
+  -- سرعة اقتراب الخصم مني (تكشف الاختصارات: يقرّب أسرع من المتوقع)
+  if AUTO.hChar ~= holder.char then
+    AUTO.hChar, AUTO.hd, AUTO.hdT, AUTO.closing = holder.char, holder.d, now, 0
+  else
+    local dt = now - AUTO.hdT
+    if dt >= 0.1 then
+      AUTO.closing = AUTO.closing * 0.6 + ((AUTO.hd - holder.d) / dt) * 0.4
+      AUTO.hd, AUTO.hdT = holder.d, now
+    end
+  end
+  local closing = AUTO.closing
+
+  local T = autoBombTime(holder.char, now)
+  local speed = math.max(hum.WalkSpeed, 10)
+  local away
+  if now < AUTO.retreatUntil then
+    local f = Vector3.new(me.X - holder.pos.X, 0, me.Z - holder.pos.Z)
+    if f.Magnitude > 0.1 then away = f.Unit end
+  end
+  local dir, free, gap
+  if AUTO.esc and now - AUTO.escAt < 0.1 then
+    dir, free, gap = AUTO.esc[1], AUTO.esc[2], AUTO.esc[3]       -- ما نعيد الحساب كل فريم: أثبت
+  else
+    dir, free, gap = autoEscape(root, hum, enemies, away)
+    AUTO.esc, AUTO.escAt = {dir, free, gap}, now
+  end
+  local tCatch = holder.speed > speed + 0.5 and holder.d / (holder.speed - speed) or math.huge
+  local canEscape = free >= 6 and gap >= math.min(holder.d, 6) and tCatch > T * CFG.AUTO_MARGIN
+
+  local cfgA = ST.autoCfg
+  local grabAt = cfgA.grab.take or CFG.AUTO_GRAB_AT          -- Auto Grab: الخصم جاي يعطيني
+  local runAt = cfgA.runner.take or CFG.AUTO_FLEE_UNTIL      -- Runner: ما اقدر اهرب / الخصم يختصر
+  local forceAt = cfgA.track.take                            -- Auto Track: اخذ اجباري (nil = مطفي)
+  local approaching = holder.d <= CFG.AUTO_GIVE_RANGE or (closing > 1.5 and holder.d <= 16)
+  local shortcut = closing > 1.5 and holder.d / closing <= T + 0.5
+  local late = runAt > 0 and T <= runAt + 0.05
+  local takeRange = cfgA.runner.range
+  if takeRange == nil then takeRange = CFG.AUTO_TAKE_RANGE end   -- 0 = يهرب دايماً
+  local reason, by
+  if grabAt > 0 and T <= grabAt + 0.05 and approaching then reason, by = "give", "grab"
+  elseif late and takeRange > 0 and holder.d <= takeRange then reason, by = "late", "runner"      -- 4..1: ياخذها ويرجعها (فوق 4 = هروب بس)
+  elseif forceAt and T <= forceAt + 0.05 then reason, by = "forced", "track" end
+  if holder.d > CFG.MATCH_RANGE then reason, by = nil, nil end   -- بعيد: ما يقدر ياخذها اصلاً
+  -- سلّمتها والخصم ما يقدر يرجعها (وقت قليل أو ما يلحقني قبل ما تنفجر) = يكمل هروب
+  local cantReturn = AUTO.gave and (T <= CFG.AUTO_NOBACK + 0.05 or holder.d > holder.speed * T + 1)
+  if cantReturn then reason, by = nil, nil end
+
+  local lateAny = math.max(grabAt, runAt, forceAt or 0) + 0.05
+  if not reason and not cantReturn and AUTO.mode == "GRAB" and now < AUTO.modeUntil and T <= lateAny and holder.d <= CFG.MATCH_RANGE then
+    reason, by = AUTO.reason or "give", AUTO.takenBy or "grab"
+  end
+  -- المسافة اللي حطيتها من الاعدادات تحكم كل أنواع الأخذ: الخصم أبعد منها = يكمل هروب (0 = ما ياخذ ابداً)
+  if reason and cfgA.runner.range ~= nil and (takeRange == 0 or holder.d > takeRange) then reason, by = nil, nil end
+  -- الأخذ على ثانية معيّنة يحتاج عدّاد مقروء، مو تقدير
+  if reason and (reason == "late" or reason == "forced") and AUTO.tsrc ~= "read" and not CFG.AUTO_ALLOW_EST then reason, by = nil, nil end
+  if reason then
+    if AUTO.mode ~= "GRAB" then AUTO.modeUntil = now + 0.6; trackReset() end
+    AUTO.reason, AUTO.takenBy = reason, by
+    autoSetStatus("GRAB", T)
+    if reason == "give" then autoSay("g_give", "الخصم يحاول يعطيني — باخذها")
+    elseif reason == "late" or reason == "stuck" then autoSay("g_late", "الوقت قرب — باخذها وارجعها")
+    elseif reason == "forced" then autoSay("g_forced", "حان وقت الاخذ — باخذها")
+    else autoSay("g_short", "الخصم يختصر علي — باخذها") end
+    grabStep(char, hum, root, now)
+    return
+  end
+
+  -- هروب
+  if AUTO.mode ~= "ESCAPE" then grabReset(); trackReset() end
+  autoSetStatus("ESCAPE", T)
+  if late then autoSay("e_late", "الخصم ماسكها — أكمل هروب")
+  else autoSay("e_far", "هروب — الخصم ماسك القنبلة") end
+
+  -- ── أوتو ESCAPE (القنبلة مو معك): منطق ابتعاد + تسحيبات ──
+  if holder then
+    local ePos_a = holder.pos
+    local flat_aw = Vector3.new(ePos_a.X - me.X, 0, ePos_a.Z - me.Z)
+    local eDist_a = flat_aw.Magnitude
+
+    -- ⓪ عالق على الحيطة؟ (ما تحرك أكثر من 5 ستوديو بثانية وهو يهرب) → يطلع لأطول اتجاه مفتوح مو ناحية الخصم
+    local ph = AUTO.posH
+    if not ph then ph = {}; AUTO.posH = ph end
+    ph[#ph + 1] = {t = now, p = me}
+    while #ph > 1 and now - ph[1].t > 1.3 do table.remove(ph, 1) end
+    if now < (AUTO.unstickUntil or 0) and AUTO.unstickDir then
+      setDrive(me + AUTO.unstickDir * 15, "auto")
+      autoSay("e_unstick", "عالق — أطلع من الحيطة")
+      return
+    end
+    if #ph > 10 and now - ph[1].t >= 1.0 and eDist_a > 3.5 then
+      local moved = Vector3.new(me.X - ph[1].p.X, 0, me.Z - ph[1].p.Z).Magnitude
+      if moved < 5 then
+        local bestD, bestF = nil, -1
+        for i = 0, 15 do
+          local a = i * math.pi / 8
+          local d2 = Vector3.new(math.cos(a), 0, math.sin(a))
+          local dotE = flat_aw.Magnitude > 0.1 and d2:Dot(flat_aw.Unit) or 0
+          if dotE < 0.35 then
+            local f = autoFree(me, d2, 26) - dotE * 6
+            if f > bestF then bestD, bestF = d2, f end
+          end
+        end
+        if bestD and bestF > 8 then
+          AUTO.unstickDir, AUTO.unstickUntil = bestD, now + 0.8
+          AUTO.posH = nil
+          setDrive(me + bestD * 15, "auto")
+          return
+        end
+      end
+    end
+
+    -- ① كشف جدار حول الخصم الماسك (3 وحدات) → ابتعد فوراً
+    local rp_a = RaycastParams.new()
+    rp_a.FilterDescendantsInstances = {char, holder.char}
+    rp_a.FilterType = Enum.RaycastFilterType.Exclude
+    local eNearWall_a = false
+    for _, ang in ipairs({0, math.pi/4, math.pi/2, 3*math.pi/4, math.pi, -3*math.pi/4, -math.pi/2, -math.pi/4}) do
+      local checkDir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+      local hit = workspace:Raycast(ePos_a, checkDir * 3, rp_a)
+      if hit and hit.Instance.CanCollide then eNearWall_a = true; break end
+    end
+    if eNearWall_a then
+      local awayDir = flat_aw.Magnitude > 0.1 and -flat_aw.Unit or Vector3.new(1, 0, 0)
+      if dir and steerClear(me, awayDir, 6) < 5 then awayDir = dir end    -- ناحية الابتعاد مسدودة بحيطة: اتجاه الهروب الأفضل
+      setDrive(me + awayDir * 8, "auto")
+      return
+    end
+
+    -- ② لو الخصم أقرب من 3 وحدات → اهرب 4 وحدات بعيد فوراً
+    if eDist_a < 3 then
+      local awayDir = flat_aw.Magnitude > 0.1 and -flat_aw.Unit or Vector3.new(1, 0, 0)
+      if dir and steerClear(me, awayDir, 5) < 4 then awayDir = dir end    -- مسدود بحيطة: اتجاه الهروب الأفضل
+      local steerAway = STEER.around(me, awayDir, D.flip)
+      if steerAway then awayDir = steerAway end
+      AUTO.dir = awayDir
+      setDrive(me + awayDir * 4, "auto")
+      return
+    end
+
+    -- ③ تسحيبات قطرية عشوائية: بين الأمام ويمين أو بين الأمام ويسار
+    if dir and eDist_a <= 12 and steerClear(me, dir, 6) >= 6 then   -- التسحيب لو الطريق قدامه مفتوح 6 ستوديو (عند الحيطة يمشي مستقيم)
+      local side_a = Vector3.new(-dir.Z, 0, dir.X)
+      local nowT_a = os.clock()
+      local dashPhase_a = math.floor(nowT_a * 2.0)
+      -- عشوائية حقيقية: sin بزاوية غير منتظمة
+      local dashSign_a = math.sin(dashPhase_a * 1.7 + 0.9) >= 0 and 1 or -1
+      -- زاوية قطرية بين 35° و55° (بين الأمام والجانب، مو جانب خالص)
+      local diagAmt_a = 0.7 + math.abs(math.sin(dashPhase_a * 2.3)) * 0.3
+      -- الجهة تتحدد مرة وحدة بأول كل تسحيبة (نص ثانية) وتثبت: ما تتقلب كل فريم
+      local function sideOk(sg) return steerClear(me, (dir + side_a * sg * diagAmt_a).Unit, 5) >= 5 end
+      if AUTO.dashPhase ~= dashPhase_a then
+        AUTO.dashPhase = dashPhase_a
+        local sg = dashSign_a
+        if not sideOk(sg) then sg = -sg end          -- الجهة مسدودة: الجهة الثانية
+        if not sideOk(sg) then sg = 0 end            -- الجهتين مسدودتين: بدون تسحيب
+        AUTO.dashSg = sg
+      end
+      dashSign_a = AUTO.dashSg or 0
+      if dashSign_a ~= 0 and steerClear(me, (dir + side_a * dashSign_a * diagAmt_a).Unit, 3) < 3 then dashSign_a = 0 end  -- حيطة مفاجئة: مستقيم
+      local mixedDir = (dir + side_a * dashSign_a * diagAmt_a)
+      if mixedDir.Magnitude > 0.01 then mixedDir = mixedDir.Unit end
+      if AUTO.dir and mixedDir:Dot(AUTO.dir) > -0.3 then
+        local sm = AUTO.dir:Lerp(mixedDir, 0.35)
+        if sm.Magnitude > 0.01 then mixedDir = sm.Unit end
+      end
+      AUTO.dir = mixedDir
+      setDrive(me + mixedDir * 20, "auto")
+      return
+    end
+  end
+
+  if dir then
+    if AUTO.dir and dir:Dot(AUTO.dir) > -0.3 then
+      local sm = AUTO.dir:Lerp(dir, 0.4)
+      if sm.Magnitude > 0.01 then dir = sm.Unit end
+    end
+    AUTO.dir = dir
+    setDrive(me + dir * 20, "auto")
+  end
+end
+
+-- ================= الحلقة الرئيسية =================
+local nextFilterAt = 0
+keep(RunService.Heartbeat:Connect(function(dtHB)
+  if not alive() then return end
+  local now = os.clock()
+  local char = lp.Character
+  local hum = char and char:FindFirstChildOfClass("Humanoid")
+  local root = char and char:FindFirstChild("HumanoidRootPart")
+  if not hum or not root or hum.Health <= 0 then clearDrive(); return end
+  if root.Anchored then clearDrive(); assistReset(); grabReset(); return end -- برا القيم
+
+  -- Speed خفيف: يزيد المسافة بالـ CFrame بدون ما يغيّر WalkSpeed (على الارض بس)
+  if ST.speed and hum.FloorMaterial ~= Enum.Material.Air then
+    local md = hum.MoveDirection
+    if md.Magnitude > 0.1 then
+      pcall(function() root.CFrame = root.CFrame + md.Unit * (math.clamp(ST.speedVal, 1, 10) * math.min(dtHB or 0.016, 0.05)) end)
+    end
+  end
+
+  if now >= nextFilterAt then nextFilterAt = now + 1; pcall(refreshFilter) end
+
+  if ST.auto or ST.runner then
+    local okA, errA = pcall(autoStep, char, hum, root, now)
+    if not okA then AUTO.status = "خطأ: " .. tostring(errA); clearDrive() end
+    return
+  elseif AUTO.active then
+    AUTO.active = false; AUTO.dir = nil; AUTO.mode = "IDLE"; CFG.AUTO_WAIT = false; AUTO.planGive = false
+    clearDrive(); assistReset(); grabReset(); trackReset()
+  end
+
+  CFG.MODE = nil
+  local hasTool = false
+  for _, it in ipairs(char:GetChildren()) do
+    if it:IsA("Tool") then hasTool = true; break end
+  end
+
+  if hasTool then
+    grabReset()
+    if ST.runner then
+      -- 🏃 runner: ماسك القنبلة → يهرب ذكي من الخصم
+      assistReset(); trackReset()
+      runnerStep(char, hum, root, now)
+    elseif ST.track then
+      -- 🧭 autoTrack: ماسك القنبلة → يلحق الخصم ويعطيه إياها (أحسن من الاسيست)
+      assistReset()
+      CFG.MODE = "اوتو تراك"
+      trackStep(char, hum, root, now)
+    elseif ST.assist then
+      trackReset()
+      CFG.MODE = "اسيست"
+      assistStep(char, hum, root, now)
+    else
+      assistReset(); trackReset(); clearDrive()
+    end
+  else
+    assistReset(); trackReset()
+    if ST.grab then
+      CFG.MODE = "اوتو قراب"
+      grabStep(char, hum, root, now)
+    else
+      clearDrive()
+    end
+  end
+end))
+
+
+-- ================= الواجهة (Premium) =================
+local UI = {}
+;(function() -- wrapped: keeps the main chunk under the 200-local limit
+  local function mk(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+  end
+  local function corner(o, r) return mk("UICorner", {CornerRadius = UDim.new(0, r)}, o) end
+  local function stroke(o, col, th, tr) return mk("UIStroke", {Color = col, Thickness = th, Transparency = tr}, o) end
+  local function tw(o, t, props) TweenService:Create(o, TweenInfo.new(t), props):Play() end
+
+  local gui = mk("ScreenGui", {Name = randomName(), ResetOnSpawn = false, IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100})
+  if syn and typeof(syn.protect_gui) == "function" then pcall(syn.protect_gui, gui) end
+  gui.Parent = getGuiParent()
+  guis[#guis + 1] = gui
+
+  -- الزر العايم
+  local pump = mk("TextButton", {Name = randomName(), Size = UDim2.fromOffset(44, 44),
+    Position = UDim2.new(0, 12, 0.3, 0), BackgroundColor3 = C.bg, BackgroundTransparency = 0.04,
+    Text = "A", TextColor3 = C.orange2, TextSize = 20, Font = Enum.Font.GothamBlack, AutoButtonColor = false,
+    Active = true, Draggable = true}, gui)
+  corner(pump, 22)
+  local pumpStroke = stroke(pump, C.orange, 1.6, 0.15)
+
+  local W, H = 300, 448
+  local panel = mk("Frame", {Name = randomName(), Size = UDim2.fromOffset(W, H),
+    Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+    Visible = false, ClipsDescendants = true, Active = true, Draggable = true}, gui)
+  corner(panel, 14)
+  local panelStroke = stroke(panel, C.orange, 1.5, 0.35)
+  local strokeGrad = mk("UIGradient", {Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.orange2), ColorSequenceKeypoint.new(0.5, C.gold3),
+    ColorSequenceKeypoint.new(1, C.orange2)})}, panelStroke)
+  mk("UIGradient", {Rotation = 90, Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 25, 19)), ColorSequenceKeypoint.new(0.35, C.bg),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 8, 10))})}, panel)
+
+  -- ── المحتوى ──
+  local top = mk("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2}, panel)
+  local title = mk("TextLabel", {Size = UDim2.new(1, -50, 0, 24), Position = UDim2.fromOffset(16, 6),
+    BackgroundTransparency = 1, Text = "ASTA", TextColor3 = Color3.new(1, 1, 1), TextSize = 20,
+    Font = Enum.Font.GothamBlack, TextXAlignment = Enum.TextXAlignment.Left}, top)
+  local titleGrad = mk("UIGradient", {Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.orange2), ColorSequenceKeypoint.new(0.5, C.orange),
+    ColorSequenceKeypoint.new(1, C.orange2)})}, title)
+  mk("TextLabel", {Size = UDim2.new(1, -50, 0, 12), Position = UDim2.fromOffset(16, 30), BackgroundTransparency = 1,
+    Text = "PREMIUM   •   DEVICES   •   FEATURES", TextColor3 = C.dim, TextSize = 9, Font = Enum.Font.GothamMedium,
+    TextXAlignment = Enum.TextXAlignment.Left}, top)
+  local closeBtn = mk("TextButton", {Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -36, 0, 8),
+    BackgroundTransparency = 1, Text = "×", TextColor3 = C.dim, TextSize = 22, Font = Enum.Font.GothamMedium}, top)
+  closeBtn.MouseEnter:Connect(function() tw(closeBtn, 0.1, {TextColor3 = C.orange2}) end)
+  closeBtn.MouseLeave:Connect(function() tw(closeBtn, 0.1, {TextColor3 = C.dim}) end)
+
+  -- خط ذهبي تحت العنوان
+  local rule = mk("Frame", {Size = UDim2.new(1, -32, 0, 1), Position = UDim2.fromOffset(16, 48), BorderSizePixel = 0,
+    BackgroundColor3 = Color3.new(1, 1, 1)}, top)
+  mk("UIGradient", {Color = ColorSequence.new(C.orange2, C.gold3), Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.18, 0.1),
+    NumberSequenceKeypoint.new(0.82, 0.1), NumberSequenceKeypoint.new(1, 1)})}, rule)
+
+  local tabBar = mk("Frame", {Size = UDim2.new(1, -24, 0, 30), Position = UDim2.fromOffset(12, 58), BackgroundTransparency = 1}, top)
+  mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, tabBar)
+  local function makeTab(txt, order)
+    local b = mk("TextButton", {Size = UDim2.new(0.5, -3, 1, 0), BackgroundColor3 = C.card, BackgroundTransparency = 0,
+      Text = txt, TextColor3 = C.dim, TextSize = 13, Font = Enum.Font.GothamBold, AutoButtonColor = false, LayoutOrder = order}, tabBar)
+    corner(b, 8)
+    stroke(b, C.orange, 1, 0.82)
+    return b
+  end
+  local tabDev = makeTab("الأجهزة", 1)
+  local tabFeat = makeTab("المميزات", 2)
+
+  local content = mk("Frame", {Position = UDim2.fromOffset(12, 98), Size = UDim2.new(1, -24, 1, -130), BackgroundTransparency = 1}, top)
+  mk("TextLabel", {Size = UDim2.new(1, -24, 0, 16), Position = UDim2.new(0, 12, 1, -24), BackgroundTransparency = 1,
+    Text = BRAND .. "   •   Premium Edition", TextColor3 = C.gold3, TextSize = 10, Font = Enum.Font.GothamMedium}, top)
+
+  local devPage = mk("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false}, content)
+  local feat = mk("ScrollingFrame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+    ScrollBarThickness = 3, ScrollBarImageColor3 = C.orange, CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = true}, content)
+  mk("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+    HorizontalAlignment = Enum.HorizontalAlignment.Right}, feat)
+
+  local function setTab(name)
+    local f = name == "Feat"
+    devPage.Visible = not f
+    feat.Visible = f
+    tw(tabFeat, 0.14, {BackgroundColor3 = f and C.orange or C.card, TextColor3 = f and C.ink or C.dim})
+    tw(tabDev, 0.14, {BackgroundColor3 = (not f) and C.orange or C.card, TextColor3 = (not f) and C.ink or C.dim})
+  end
+  tabDev.MouseButton1Click:Connect(function() setTab("Dev") end)
+  tabFeat.MouseButton1Click:Connect(function() setTab("Feat") end)
+  setTab("Feat")
+
+  -- لمعة خفيفة على الإطار + الزر
+  task.spawn(function()
+    while alive() and gui.Parent do
+      local t = os.clock()
+      pumpStroke.Transparency = 0.2 + 0.2 * math.sin(t * 2.4)
+      if panel.Visible then
+        strokeGrad.Rotation = (t * 45) % 360
+        titleGrad.Offset = Vector2.new(math.sin(t * 1.4) * 0.3, 0)
+      end
+      task.wait(0.04)
+    end
+  end)
+
+  -- ── صف تفعيل (سويتش) ──
+  local onChangeHooks = {}
+  local function toggleRow(order, title, sub, key, indent)
+    local h = indent and 44 or 54
+    local row = mk("TextButton", {Size = UDim2.new(1, -8 - (indent and 18 or 0), 0, h), BackgroundColor3 = C.card,
+      BackgroundTransparency = 0, Text = "", AutoButtonColor = false, LayoutOrder = order}, feat)
+    corner(row, 10)
+    local rs = stroke(row, C.orange, 1, 0.85)
+    local bar = mk("Frame", {Size = UDim2.new(0, 3, 0.56, 0), Position = UDim2.new(0, 0, 0.22, 0), BackgroundColor3 = C.orange,
+      BorderSizePixel = 0, BackgroundTransparency = 1}, row)
+    corner(bar, 2)
+    mk("TextLabel", {Size = UDim2.new(1, -70, 0, 18), Position = UDim2.fromOffset(14, indent and 5 or 7), BackgroundTransparency = 1,
+      Text = title, TextColor3 = C.text, TextSize = indent and 12 or 14, Font = Enum.Font.GothamBold,
+      TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, row)
+    mk("TextLabel", {Size = UDim2.new(1, -70, 0, 14), Position = UDim2.fromOffset(14, indent and 24 or 28), BackgroundTransparency = 1,
+      Text = sub, TextColor3 = C.dim, TextSize = 10, Font = Enum.Font.Gotham,
+      TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, row)
+    local pill = mk("Frame", {Size = UDim2.fromOffset(40, 20), Position = UDim2.new(1, -50, 0.5, -10), BackgroundColor3 = C.off, BorderSizePixel = 0}, row)
+    corner(pill, 10)
+    local knob = mk("Frame", {Size = UDim2.fromOffset(16, 16), Position = UDim2.new(0, 2, 0.5, -8),
+      BackgroundColor3 = Color3.fromRGB(150, 146, 138), BorderSizePixel = 0, ZIndex = 3}, pill)
+    corner(knob, 8)
+    local function render()
+      local on = ST[key]
+      tw(pill, 0.16, {BackgroundColor3 = on and C.orange or C.off})
+      tw(knob, 0.16, {Position = on and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8),
+        BackgroundColor3 = on and Color3.fromRGB(255, 250, 235) or Color3.fromRGB(150, 146, 138)})
+      tw(rs, 0.16, {Transparency = on and 0.35 or 0.85})
+      tw(bar, 0.16, {BackgroundTransparency = on and 0 or 1})
+    end
+    row.MouseButton1Click:Connect(function()
+      ST[key] = not ST[key]
+      render()
+      if onChangeHooks[key] then pcall(onChangeHooks[key], ST[key]) end
+    end)
+    render()
+  end
+
+  toggleRow(1, "الاسيست", "يلحق الخصم وانت ماسك القنبلة ويوقف قريب منه", "assist", false)
+  toggleRow(2, "اوتو قراب", "داخل القيم بس: تشيل يدك → يروح للماسك وياخذ القنبلة", "grab", false)
+  toggleRow(3, "رادار الخصوم", "قائمة المسافات + تنبيه لو عدو قريب", "radar", false)
+  toggleRow(4, "autoTrack", "ماسك القنبلة: يلحق الخصم ويعطيه إياها ويوقف على 2.3 studs (أحسن من الاسيست)", "track", false)
+  toggleRow(5, "Runner", "الخصم ماسكها: يهرب ذكي — لو قرّب يعطيك ياخذها ويسلّمها ويكمل هروب", "runner", false)
+
+  -- ── زر AUTO PLAYER الكبير ──
+  local autoBtn = mk("TextButton", {Size = UDim2.new(1, -8, 0, 76), BackgroundColor3 = Color3.new(1, 1, 1), Text = "",
+    AutoButtonColor = false, LayoutOrder = -3}, feat)
+  corner(autoBtn, 12)
+  local autoStroke = stroke(autoBtn, C.orange, 1.5, 0.3)
+  local autoGrad = mk("UIGradient", {Rotation = 20, Color = ColorSequence.new(Color3.fromRGB(38, 33, 21), C.card)}, autoBtn)
+  local autoTitle = mk("TextLabel", {Size = UDim2.new(1, -92, 0, 24), Position = UDim2.fromOffset(16, 10), BackgroundTransparency = 1,
+    Text = "AUTO PLAYER", TextColor3 = C.orange2, TextSize = 18, Font = Enum.Font.GothamBlack,
+    TextXAlignment = Enum.TextXAlignment.Left}, autoBtn)
+  local autoSub = mk("TextLabel", {Size = UDim2.new(1, -92, 0, 30), Position = UDim2.fromOffset(16, 38), BackgroundTransparency = 1,
+    Text = "", TextColor3 = C.dim, TextSize = 10, Font = Enum.Font.Gotham, TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top}, autoBtn)
+  local autoPill = mk("TextLabel", {Size = UDim2.fromOffset(54, 28), Position = UDim2.new(1, -68, 0.5, -14),
+    BackgroundColor3 = C.off, Text = "OFF", TextColor3 = C.dim, TextSize = 12, Font = Enum.Font.GothamBlack}, autoBtn)
+  corner(autoPill, 14)
+  local AUTO_DESC = "يلعب القيم كله بذكاء: هروب • اخذ القنبلة • تتبع وتسليم"
+  local function renderAuto()
+    local on = ST.auto
+    autoGrad.Color = on and ColorSequence.new(C.orange2, C.orange) or ColorSequence.new(Color3.fromRGB(38, 33, 21), C.card)
+    autoTitle.TextColor3 = on and C.ink or C.orange2
+    autoSub.TextColor3 = on and Color3.fromRGB(58, 46, 14) or C.dim
+    autoPill.Text = on and "ON" or "OFF"
+    autoPill.TextColor3 = on and C.orange2 or C.dim
+    tw(autoPill, 0.15, {BackgroundColor3 = on and C.ink or C.off})
+    tw(autoStroke, 0.15, {Transparency = on and 0.05 or 0.3})
+    autoSub.Text = on and (AUTO.status ~= "" and AUTO.status or "...") or AUTO_DESC
+  end
+  autoBtn.MouseButton1Click:Connect(function()
+    ST.auto = not ST.auto
+    pcall(autoResetState)
+    if not ST.auto then pcall(clearDrive) end
+    renderAuto()
+  end)
+  task.spawn(function()
+    while alive() and gui.Parent do
+      if panel.Visible and ST.auto then
+        local s = AUTO.status ~= "" and AUTO.status or "..."
+        if autoSub.Text ~= s then autoSub.Text = s end
+      end
+      task.wait(0.15)
+    end
+  end)
+  renderAuto()
+
+  -- ── عدّاد (- / +) ──
+  local function stepper(parent, order, w, label, get, set, lo, hi, allowNil, unit, zeroText)
+    local row = mk("Frame", {Size = UDim2.new(1, w, 0, 28), BackgroundTransparency = 1, LayoutOrder = order}, parent)
+    mk("TextLabel", {Size = UDim2.new(1, -124, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = label,
+      TextColor3 = C.text, TextSize = 11, Font = Enum.Font.GothamMedium, TextXAlignment = Enum.TextXAlignment.Left,
+      TextTruncate = Enum.TextTruncate.AtEnd}, row)
+    local function btn(txt, x)
+      local b = mk("TextButton", {Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, x, 0.5, -11), BackgroundColor3 = C.off,
+        Text = txt, TextColor3 = C.orange2, TextSize = 15, Font = Enum.Font.GothamBold, AutoButtonColor = false}, row)
+      corner(b, 6)
+      return b
+    end
+    local minus = btn("-", -112)
+    local val = mk("TextLabel", {Size = UDim2.fromOffset(48, 22), Position = UDim2.new(1, -84, 0.5, -11), BackgroundColor3 = C.bg,
+      Text = "", TextSize = 11, Font = Enum.Font.GothamBold}, row)
+    corner(val, 6)
+    stroke(val, C.orange, 1, 0.8)
+    local plus = btn("+", -32)
+    local function render()
+      local v = get()
+      if v == nil then val.Text = "AUTO"; val.TextColor3 = C.dim
+      elseif v == 0 and zeroText then val.Text = zeroText; val.TextColor3 = C.orange2
+      else val.Text = tostring(v) .. (unit or "s"); val.TextColor3 = C.orange2 end
+    end
+    plus.MouseButton1Click:Connect(function()
+      local v = get()
+      if v == nil then set(lo) elseif v < hi then set(v + 1) end
+      render()
+    end)
+    minus.MouseButton1Click:Connect(function()
+      local v = get()
+      if v == nil then return end
+      if v <= lo then if allowNil then set(nil) end else set(v - 1) end
+      render()
+    end)
+    render()
+    return row
+  end
+
+  -- ── اعدادات AUTO PLAYER (تحت الزر) ──
+  local setHead = mk("TextButton", {Size = UDim2.new(1, -8, 0, 26), BackgroundColor3 = C.card, Text = "", AutoButtonColor = false,
+    LayoutOrder = -2}, feat)
+  corner(setHead, 8)
+  stroke(setHead, C.orange, 1, 0.85)
+  mk("TextLabel", {Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+    Text = "اعدادات AUTO PLAYER", TextColor3 = C.orange, TextSize = 12, Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left}, setHead)
+  local setArrow = mk("TextLabel", {Size = UDim2.fromOffset(24, 26), Position = UDim2.new(1, -30, 0, 0), BackgroundTransparency = 1,
+    Text = "-", TextColor3 = C.orange2, TextSize = 16, Font = Enum.Font.GothamBold}, setHead)
+  local setBody = mk("Frame", {Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+    LayoutOrder = -1, Visible = true}, feat)   -- مفتوحة افتراضياً
+  mk("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, setBody)
+  setHead.MouseButton1Click:Connect(function()
+    setBody.Visible = not setBody.Visible
+    setArrow.Text = setBody.Visible and "-" or "+"
+  end)
+  local function group(order, title, key, takeLabel, giveLabel)
+    local card = mk("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.card,
+      BorderSizePixel = 0, LayoutOrder = order}, setBody)
+    corner(card, 8)
+    stroke(card, C.orange, 1, 0.88)
+    mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, card)
+    mk("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, card)
+    mk("TextLabel", {Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Text = title, TextColor3 = C.orange2, TextSize = 12,
+      Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 0}, card)
+    local g = ST.autoCfg[key]
+    stepper(card, 1, 0, takeLabel, function() return g.take end, function(v) g.take = v end, 1, 9, true)
+    stepper(card, 2, 0, giveLabel, function() return g.give end, function(v) g.give = v end, 1, 9, true)
+    return card
+  end
+  group(1, "Auto Grab", "grab", "ياخذ على ثانية", "يرجعها على ثانية")
+  local rcard = group(2, "Runner", "runner", "ياخذ لما العدّاد يوصل", "يرجعها على ثانية")
+  -- مسافة الأخذ: AUTO = CFG.AUTO_TAKE_RANGE، OFF = يهرب دايماً حتى لو الخصم لازق فيه
+  stepper(rcard, 3, 0, "مسافة الأخذ (ستوديو)", function() return ST.autoCfg.runner.range end,
+    function(v) ST.autoCfg.runner.range = v end, 0, 40, true, " st", "OFF")
+  group(3, "Auto Track", "track", "ياخذ (اجباري) على ثانية", "يعطي على ثانية")
+  mk("TextLabel", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, TextWrapped = true, LayoutOrder = 4,
+    Text = "AUTO = بدون وقت محدد، يلعب افتراضي. الرقم = الثانية على عدّاد القنبلة. بدون رقم = يكمل هروب ولا ياخذ.", TextColor3 = C.dim, TextSize = 10,
+    Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left}, setBody)
+
+  -- ── Speed (تحت الاسيست/الرنر) ──
+  toggleRow(6, "Speed", "سرعة خفيفة بالـ CFrame (ما يغيّر WalkSpeed) — خلّها على 1", "speed", false)
+  stepper(feat, 7, -8, "قوة السرعة (1 = الأخف)", function() return ST.speedVal end, function(v) ST.speedVal = v or 1 end, 1, 10, false)
+
+  -- ── رسالة فوق (حالة الاوتو بلاير) ──
+  local banner = mk("Frame", {Size = UDim2.fromOffset(300, 34), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 84),
+    BackgroundColor3 = C.bg, BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 60}, gui)
+  corner(banner, 10)
+  local bannerStroke = stroke(banner, C.orange, 1.2, 1)
+  local bannerText = mk("TextLabel", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", TextColor3 = C.orange2,
+    TextTransparency = 1, TextSize = 14, Font = Enum.Font.GothamBold, ZIndex = 61}, banner)
+  local bannerTok = 0
+  AUTO.say = function(txt)
+    bannerTok = bannerTok + 1
+    local tok = bannerTok
+    bannerText.Text = txt
+    banner.Visible = true
+    tw(banner, 0.12, {BackgroundTransparency = 0.08})
+    tw(bannerStroke, 0.12, {Transparency = 0.2})
+    tw(bannerText, 0.12, {TextTransparency = 0})
+    task.delay(2.4, function()
+      if tok ~= bannerTok then return end
+      tw(banner, 0.25, {BackgroundTransparency = 1})
+      tw(bannerStroke, 0.25, {Transparency = 1})
+      tw(bannerText, 0.25, {TextTransparency = 1})
+      task.delay(0.3, function() if tok == bannerTok then banner.Visible = false end end)
+    end)
+  end
+
+  -- ── شريط الوضع الحالي فوق (أي وضع شغال) ──
+  local pillLbl = mk("TextLabel", {AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 24), AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, 52), BackgroundColor3 = C.bg, BackgroundTransparency = 0.12, Text = "", TextColor3 = C.orange2,
+    TextSize = 12, Font = Enum.Font.GothamBold, Visible = false, ZIndex = 59}, gui)
+  corner(pillLbl, 12)
+  stroke(pillLbl, C.orange, 1, 0.4)
+  mk("UIPadding", {PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14)}, pillLbl)
+  task.spawn(function()
+    while alive() and gui.Parent do
+      local txt
+      if ST.auto then txt = "AUTO  •  " .. (AUTO.status ~= "" and AUTO.status or "...")
+      elseif ST.runner then txt = "RUNNER  •  " .. (AUTO.status ~= "" and AUTO.status or "...")
+      elseif CFG.MODE then txt = "الوضع  •  " .. CFG.MODE end
+      if txt then
+        if ST.speed then txt = txt .. "  •  SPEED " .. tostring(ST.speedVal) end
+        if pillLbl.Text ~= txt then pillLbl.Text = txt end
+        pillLbl.Visible = true
+      else
+        pillLbl.Visible = false
+      end
+      task.wait(0.15)
+    end
+  end)
+
+  local function sectionLabel(order, txt)
+    return mk("TextLabel", {Size = UDim2.new(1, -8, 0, 22), BackgroundTransparency = 1, Text = txt, TextColor3 = C.orange,
+      TextSize = 12, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = order}, feat)
+  end
+  local radarTitle = sectionLabel(10, "الرادار")
+  radarTitle.Visible = false
+  local radarHolder = mk("Frame", {Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+    BackgroundTransparency = 1, LayoutOrder = 11, Visible = false}, feat)
+  mk("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, radarHolder)
+  sectionLabel(20, "اختار الهدف  (حتى " .. CFG.MAX_LOCKED .. ")")
+  local targetHolder = mk("Frame", {Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+    BackgroundTransparency = 1, LayoutOrder = 21}, feat)
+  mk("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, targetHolder)
+
+  onChangeHooks.runner = function(on)
+    pcall(autoResetState)
+    if on then
+      ST.auto = false; renderAuto()            -- ما يتعارض مع زر AUTO PLAYER
+      if AUTO.say then pcall(AUTO.say, "RUNNER شغال") end
+    end
+  end
+  onChangeHooks.radar = function(on)
+    radarTitle.Visible = on
+    radarHolder.Visible = on
+    if not on then UI.setAlert(math.huge) end
+  end
+
+  -- ── الرادار + التنبيه ──
+  local rrows = {}
+  for i = 1, MAX_ENEMIES do
+    local f = mk("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.card, BackgroundTransparency = 0,
+      BorderSizePixel = 0, LayoutOrder = i, Visible = false}, radarHolder)
+    corner(f, 8)
+    stroke(f, C.orange, 1, 0.9)
+    local n = mk("TextLabel", {Size = UDim2.new(0.65, 0, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
+      TextColor3 = C.text, TextSize = 12, Font = Enum.Font.GothamMedium, TextXAlignment = Enum.TextXAlignment.Left,
+      TextTruncate = Enum.TextTruncate.AtEnd, Text = ""}, f)
+    local d = mk("TextLabel", {Size = UDim2.new(0.35, -10, 1, 0), Position = UDim2.new(0.65, 0, 0, 0), BackgroundTransparency = 1,
+      TextColor3 = C.orange2, TextSize = 12, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Right, Text = ""}, f)
+    rrows[i] = {f = f, n = n, d = d}
+  end
+  function UI.setRadar(entries)
+    for i = 1, MAX_ENEMIES do
+      local r, e = rrows[i], entries[i]
+      if e then
+        local dd = math.floor(e.Dist)
+        r.f.Visible = true
+        r.n.Text = e.Name
+        r.d.Text = dd .. " st"
+        if dd < ALERT_DIST then
+          r.f.BackgroundColor3 = Color3.fromRGB(62, 18, 24); r.d.TextColor3 = Color3.fromRGB(255, 110, 110)
+        elseif dd < WARN_DIST then
+          r.f.BackgroundColor3 = Color3.fromRGB(52, 40, 14); r.d.TextColor3 = C.orange2
+        else
+          r.f.BackgroundColor3 = C.card; r.d.TextColor3 = C.slime
+        end
+      else
+        r.f.Visible = false
+      end
+    end
+  end
+  local alertF = mk("Frame", {Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = C.blood, BackgroundTransparency = 0.12,
+    BorderSizePixel = 0, Visible = false, ZIndex = 50}, gui)
+  mk("Frame", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = C.orange2,
+    BorderSizePixel = 0, ZIndex = 51}, alertF)
+  local alertT = mk("TextLabel", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1),
+    TextSize = 14, Font = Enum.Font.GothamBold, Text = "", ZIndex = 51}, alertF)
+  function UI.setAlert(closest)
+    if ST.radar and closest < ALERT_DIST then
+      alertT.Text = "تنبيه   |   عدو قريب — " .. math.floor(closest) .. " studs"
+      alertF.Visible = true
+    else
+      alertF.Visible = false
+    end
+  end
+
+  -- ── قائمة الأهداف ──
+  local btns, lastSig = {}, ""
+  -- 🔴 علامة العدو (هايلايت/بوكس أحمر) — احتياط بس
+  local function isRedColor(c) return c ~= nil and c.R > 0.6 and c.R > c.G * 1.8 and c.R > c.B * 1.8 end
+  local function hasRedMark(p)
+    local red = false
+    pcall(function()
+      local ch = p.Character
+      if not ch then return end
+      for _, d in ipairs(ch:GetDescendants()) do
+        if d:IsA("Highlight") then
+          if isRedColor(d.FillColor) or isRedColor(d.OutlineColor) then red = true; break end
+        elseif d:IsA("SelectionBox") or d:IsA("SelectionSphere") then
+          if isRedColor(d.Color3) then red = true; break end
+        end
+      end
+    end)
+    return red
+  end
+  local function isMate(p)
+    local ok, res = pcall(function()
+      if isTeammate(p) then return true end
+      if isGreenTeammate and isGreenTeammate(p) then return true end
+      return false
+    end)
+    return ok and res or false
+  end
+  local function distTo(p)
+    local ok, d = pcall(function()
+      local a = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+      local b = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+      if a and b then return (a.Position - b.Position).Magnitude end
+      return math.huge
+    end)
+    return ok and d or math.huge
+  end
+
+  -- 🧩 نقرا لاعبين القيم من الواجهة اللي فوق (صور اللاعبين يمين ويسار الـ "0 - 0")
+  local function playerFromGui(d)
+    local function tryStr(str)
+      if type(str) ~= "string" or str == "" then return nil end
+      for num in str:gmatch("%d+") do
+        if #num >= 4 then
+          local ok, p = pcall(function() return players:GetPlayerByUserId(tonumber(num)) end)
+          if ok and p then return p end
+        end
+      end
+      local p = players:FindFirstChild(str)
+      if p and p:IsA("Player") then return p end
+    end
+    local cur = d
+    for _ = 1, 3 do
+      if not cur then break end
+      local p
+      if cur:IsA("ImageLabel") or cur:IsA("ImageButton") then p = tryStr(cur.Image) end
+      p = p or tryStr(cur.Name)
+      if p then return p end
+      cur = cur.Parent
+    end
+  end
+  local hudGroups, hudAt = nil, 0
+  local function parseMatchHud()
+    local now = os.clock()
+    if now - hudAt < 1 then return hudGroups end
+    hudAt = now
+    hudGroups = nil
+    pcall(function()
+      local pg = lp:FindFirstChild("PlayerGui")
+      if not pg then return end
+      local score
+      for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextLabel") and #d.Text <= 9 and d.Text:match("^%s*%d+%s*%-%s*%d+%s*$") and reallyVisible(d) then score = d; break end
+      end
+      if not score then return end
+      local cx = score.AbsolutePosition.X + score.AbsoluteSize.X / 2
+      local cont, left, right = score.Parent, {}, {}
+      for _ = 1, 6 do
+        if not cont or cont == pg then break end
+        left, right = {}, {}
+        for _, d in ipairs(cont:GetDescendants()) do
+          if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+            local p = playerFromGui(d)
+            if p then
+              local x = d.AbsolutePosition.X + d.AbsoluteSize.X / 2
+              if x < cx then left[p] = true else right[p] = true end
+            end
+          end
+        end
+        if next(left) and next(right) then break end
+        cont = cont.Parent
+      end
+      if not (next(left) and next(right)) then return end
+      local mine, enemy
+      if left[lp] then mine, enemy = left, right
+      elseif right[lp] then mine, enemy = right, left
+      else
+        -- انا مو بالصور: اللي فيهم أخضر (تيمي) هم جهتي
+        local lm, rm = 0, 0
+        for p in pairs(left) do if isMate(p) then lm = lm + 1 end end
+        for p in pairs(right) do if isMate(p) then rm = rm + 1 end end
+        if lm >= rm then mine, enemy = left, right else mine, enemy = right, left end
+      end
+      hudGroups = {mine = mine, enemy = enemy}
+    end)
+    return hudGroups
+  end
+
+  -- يرجع (الأعداء، فريقي، باقي اللاعبين اللي مو في القيم)
+  local function splitPlayers()
+    local en, mates, others = {}, {}, {}
+    local g = parseMatchHud()
+    local inHud = scoreHud()
+    for _, p in ipairs(players:GetPlayers()) do
+      if p ~= lp then
+        if g then
+          if g.enemy[p] then en[#en + 1] = p
+          elseif g.mine[p] then mates[#mates + 1] = p
+          else others[#others + 1] = p end
+        elseif inHud then
+          -- ما قدرنا نقرا الصور: احتياط (علامة حمراء + قريب منك)
+          local near = distTo(p) <= (CFG.MATCH_RANGE or 150)
+          if near and isMate(p) then mates[#mates + 1] = p
+          elseif near and hasRedMark(p) then en[#en + 1] = p
+          else others[#others + 1] = p end
+        else
+          others[#others + 1] = p                        -- لوبي: الكل بالقائمة العادية
+        end
+      end
+    end
+    local byName = function(a, b) return a.Name:lower() < b.Name:lower() end
+    table.sort(en, byName); table.sort(mates, byName); table.sort(others, byName)
+    return en, mates, others
+  end
+  local function signature()
+    local en, mates, others = splitPlayers()
+    local t = {}
+    for _, p in ipairs(en) do t[#t + 1] = "E:" .. p.Name end
+    for _, p in ipairs(mates) do t[#t + 1] = "M:" .. p.Name end
+    for _, p in ipairs(others) do t[#t + 1] = "O:" .. p.Name end
+    return table.concat(t, ",") .. "|" .. table.concat(ST.locked, ",")
+  end
+  function UI.rebuild(force)
+    local s = signature()
+    if s == lastSig and not force then return end
+    lastSig = s
+    for _, b in ipairs(btns) do b:Destroy() end
+    btns = {}
+    local order, count = 0, #ST.locked
+    local en, mates, others = splitPlayers()
+    local function header(txt, color)
+      order = order + 1
+      local h = mk("TextLabel", {Size = UDim2.new(1, 0, 0, 22), LayoutOrder = order, BackgroundTransparency = 1,
+        TextColor3 = color, TextSize = 12, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = txt}, targetHolder)
+      btns[#btns + 1] = h
+    end
+    local allB = mk("TextButton", {Size = UDim2.new(1, 0, 0, 32), LayoutOrder = order, BorderSizePixel = 0, AutoButtonColor = false,
+      BackgroundColor3 = count == 0 and C.orange or C.card, TextColor3 = count == 0 and C.ink or C.text, TextSize = 13, Font = Enum.Font.GothamBold,
+      Text = count == 0 and "الكل (أقرب)" or ("الكل  |  مختار: " .. count .. "/" .. CFG.MAX_LOCKED)}, targetHolder)
+    corner(allB, 8)
+    stroke(allB, C.orange, 1, count == 0 and 0.2 or 0.8)
+    btns[#btns + 1] = allB
+    allB.MouseButton1Click:Connect(function() table.clear(ST.locked); UI.rebuild(true) end)
+
+    -- kind: "enemy" أحمر | "mate" أصفر (داخلين معك القيم) | "other" عادي
+    local function addPlayer(p, kind)
+      order = order + 1
+      local idx
+      for i, n in ipairs(ST.locked) do if n == p.Name then idx = i; break end end
+      local atMax = #ST.locked >= CFG.MAX_LOCKED
+      local nm = "@" .. p.Name .. (p.DisplayName ~= p.Name and ("  (" .. p.DisplayName .. ")") or "")
+      local base = kind == "enemy" and Color3.fromRGB(58, 20, 26)
+        or kind == "mate" and Color3.fromRGB(52, 44, 20)
+        or C.card
+      local edge = kind == "enemy" and Color3.fromRGB(215, 70, 80)
+        or kind == "mate" and C.orange
+        or Color3.fromRGB(120, 116, 108)
+      local b = mk("TextButton", {Size = UDim2.new(1, 0, 0, 32), LayoutOrder = order, BorderSizePixel = 0, AutoButtonColor = false,
+        BackgroundColor3 = idx and C.orange or (atMax and Color3.fromRGB(19, 19, 23) or base),
+        TextColor3 = idx and C.ink or (atMax and C.dim or C.text), TextSize = 13, Font = Enum.Font.GothamBold, TextTruncate = Enum.TextTruncate.AtEnd,
+        Text = (idx and ("#" .. idx .. "  ") or "") .. nm}, targetHolder)
+      corner(b, 8)
+      stroke(b, idx and C.orange2 or edge, 1, idx and 0.2 or 0.55)
+      btns[#btns + 1] = b
+      local pName = p.Name
+      b.MouseButton1Click:Connect(function()
+        local at
+        for i, n in ipairs(ST.locked) do if n == pName then at = i; break end end
+        if at then table.remove(ST.locked, at)
+        elseif #ST.locked < CFG.MAX_LOCKED then table.insert(ST.locked, pName) end
+        UI.rebuild(true)
+      end)
+    end
+
+    if #en > 0 then
+      header("الفريق الي ضدك (" .. #en .. ")", Color3.fromRGB(235, 100, 108))
+      for _, p in ipairs(en) do addPlayer(p, "enemy") end
+    end
+    if #mates > 0 then
+      header("فريقك — داخلين معك القيم (" .. #mates .. ")", C.orange2)
+      for _, p in ipairs(mates) do addPlayer(p, "mate") end
+    end
+    if #others > 0 then
+      header(((#en + #mates) > 0 and "باقي اللاعبين (مو في القيم) (" or "اللاعبين (") .. #others .. ")", C.dim)
+      for _, p in ipairs(others) do addPlayer(p, "other") end
+    end
+  end
+  keep(Players.PlayerAdded:Connect(function() task.defer(UI.rebuild) end))
+  keep(Players.PlayerRemoving:Connect(function() task.defer(UI.rebuild) end))
+  task.spawn(function()
+    while alive() and gui.Parent do
+      if panel.Visible then pcall(UI.rebuild) end
+      task.wait(1)
+    end
+  end)
+
+  -- ── تبويب الأجهزة ──
+  local targetDevice, pendingDevice = getTargetDevice(), nil
+  local rows = {}
+  mk("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, devPage)
+  local function refreshButtons()
+    for name, r in pairs(rows) do
+      if name == pendingDevice then
+        tw(r.Btn, 0.15, {BackgroundColor3 = Color3.fromRGB(70, 54, 16)})
+        r.Text.Text = "متأكد؟ اضغط مرة ثانية (يعيد الدخول)"
+        r.Text.TextColor3 = Color3.new(1, 1, 1)
+        tw(r.Stroke, 0.15, {Color = C.orange2, Transparency = 0.05})
+      elseif name == targetDevice then
+        tw(r.Btn, 0.15, {BackgroundColor3 = Color3.fromRGB(44, 38, 18)})
+        r.Text.Text = (DISPLAY[name] or name) .. "   ✓ Active"
+        r.Text.TextColor3 = C.orange2
+        tw(r.Stroke, 0.15, {Color = C.orange, Transparency = 0.05})
+      else
+        tw(r.Btn, 0.15, {BackgroundColor3 = C.card})
+        r.Text.Text = DISPLAY[name] or name
+        r.Text.TextColor3 = C.text
+        tw(r.Stroke, 0.15, {Color = Color3.new(1, 1, 1), Transparency = 0.88})
+      end
+    end
+  end
+
+  local function rejoinAndApply(deviceName, label)
+    targetDevice = deviceName
+    setTargetDevice(deviceName)
+    pendingDevice = nil
+    label.Text = "Rejoining..."
+    refreshButtons()
+    label.Text = "Rejoining..."
+    reapplyDevice()
+    asta_queueReload()
+    local finished, stage, conn = false, 1, nil
+    local function applyInPlace()
+      if finished then return end
+      finished = true
+      asta_hideTeleportError()
+      label.Text = "Applied ✓"
+      for i = 1, 10 do task.delay((i - 1) * 0.6, reapplyDevice) end
+      task.delay(1.5, refreshButtons)
+    end
+    local function finish(result, msg)
+      if conn then conn:Disconnect(); conn = nil end
+      if result ~= nil or msg ~= nil then
+        asta_notify("Rejoin failed: " .. tostring(result) .. " | " .. tostring(msg))
+      end
+      applyInPlace()
+    end
+    local function tryAsync()
+      return pcall(function()
+        local opts = Instance.new("TeleportOptions")
+        opts.ServerInstanceId = game.JobId
+        TeleportService:TeleportAsync(game.PlaceId, {lp}, opts)
+      end)
+    end
+    conn = TeleportService.TeleportInitFailed:Connect(function(_, result, msg)
+      if finished then return end
+      asta_hideTeleportError()
+      if stage == 1 then
+        stage = 2
+        task.spawn(function() if not tryAsync() then finish(result, msg) end end)
+      else
+        finish(result, msg)
+      end
+    end)
+    local okTp = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp) end)
+    if not okTp then
+      stage = 2
+      task.spawn(function() if not tryAsync() then finish("pcall", "teleport api error") end end)
+    end
+    task.delay(10, function() if not finished then finish() end end)
+  end
+
+  for order, name in ipairs({"Console", "Mobile", "PC"}) do
+    local btn = mk("TextButton", {Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = C.card, BackgroundTransparency = 0,
+      Text = "", AutoButtonColor = false, LayoutOrder = order}, devPage)
+    corner(btn, 10)
+    local st = stroke(btn, Color3.new(1, 1, 1), 1.4, 0.88)
+    local label = mk("TextLabel", {Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+      Text = DISPLAY[name], TextColor3 = C.text, TextSize = 14, Font = Enum.Font.GothamBold,
+      TextXAlignment = Enum.TextXAlignment.Left}, btn)
+    rows[name] = {Btn = btn, Stroke = st, Text = label}
+    btn.MouseButton1Click:Connect(function()
+      if targetDevice == name then return end
+      if pendingDevice == name then
+        rejoinAndApply(name, label)
+      else
+        pendingDevice = name
+        refreshButtons()
+      end
+    end)
+  end
+  mk("TextLabel", {Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 10, BackgroundTransparency = 1, TextWrapped = true,
+    Text = "اضغط على الجهاز مرتين للتأكيد — اللعبة تعيد الدخول وتطبّق الجهاز تلقائي كل مرة تدخل.",
+    TextColor3 = C.dim, TextSize = 11, Font = Enum.Font.Gotham}, devPage)
+  refreshButtons()
+
+  -- ── فتح/إغلاق + ضغطتين على التُرس ──
+  local scale = mk("UIScale", {Scale = 1}, panel)
+  local panelOpen = false
+  local function openPanel()
+    panelOpen = true
+    scale.Scale = 0.9
+    panel.Visible = true
+    TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+    pcall(UI.rebuild, true)
+  end
+  local function closePanel()
+    panelOpen = false
+    pendingDevice = nil
+    refreshButtons()
+    local t = TweenService:Create(scale, TweenInfo.new(0.12), {Scale = 0.9})
+    t:Play()
+    t.Completed:Once(function() if not panelOpen then panel.Visible = false end end)
+  end
+  pump.MouseButton1Click:Connect(function() if panelOpen then closePanel() else openPanel() end end)
+  closeBtn.MouseButton1Click:Connect(closePanel)
+
+  local function inFrame(pos, fr)
+    if not (fr and fr.Parent and fr.Visible) then return false end
+    local inset = guiService:GetGuiInset()
+    local p, s = fr.AbsolutePosition, fr.AbsoluteSize
+    for _, q in ipairs({pos, pos + inset}) do
+      if q.X >= p.X and q.X <= p.X + s.X and q.Y >= p.Y and q.Y <= p.Y + s.Y then return true end
+    end
+    return false
+  end
+  local function findGear()
+    for _, d in ipairs(playerGui:GetDescendants()) do
+      if d:IsA("GuiButton") and d.Visible and d.AbsoluteSize.X > 0 and not d:IsDescendantOf(gui) then
+        local n = d.Name:lower()
+        if n:find("setting") or n:find("gear") then return d end
+      end
+    end
+  end
+  local function inGearArea(pos)
+    local gear = findGear()
+    if gear then return inFrame(pos, gear) end
+    local v = workspace.CurrentCamera.ViewportSize
+    local g = GEAR_FALLBACK
+    return pos.X >= v.X * g.x0 and pos.X <= v.X * g.x1 and pos.Y >= v.Y * g.y0 and pos.Y <= v.Y * g.y1
+  end
+  uiBlock = function(pos) return inFrame(pos, panel) or inFrame(pos, pump) or inGearArea(pos) end
+
+  local lastTap = 0
+  keep(UIS.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    local pos = Vector2.new(input.Position.X, input.Position.Y)
+    if not inGearArea(pos) then return end
+    local now = os.clock()
+    if now - lastTap <= CFG.DOUBLE_TAP then
+      lastTap = 0
+      if panelOpen then closePanel() else openPanel() end
+    else
+      lastTap = now
+    end
+  end))
+
+  pcall(UI.rebuild, true)
+  task.delay(0.5, function()
+    asta_notify("ASTA جاهز — اضغط الزر العايم")
+  end)
+end)()
+
+-- ================= رادار + autoTrack =================
+task.spawn(function()
+  local lastTrack = 0
+  while alive() do
+    task.wait(0.5)
+    local char = lp.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not myRoot or not ST.radar then
+      if not ST.radar then UI.setAlert(math.huge) end
+      continue
+    end
+    local entries = {}
+    for _, p in ipairs(players:GetPlayers()) do
+      if p ~= lp and not isTeammate(p) then
+        local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        if r then
+          entries[#entries + 1] = {Name = p.DisplayName, Dist = (r.Position - myRoot.Position).Magnitude, Root = r}
+        end
+      end
+    end
+    table.sort(entries, function(a, b) return a.Dist < b.Dist end)
+
+    if ST.radar then
+      UI.setRadar(entries)
+      UI.setAlert(entries[1] and entries[1].Dist or math.huge)
+    end
+
+  end
+end)
+]==]
+
+pcall(writefile, "Asta_Halloween_core.lua", SRC)   -- needed by the script's own queue_on_teleport reload
+if INSTALL_AUTOEXEC and makefolder and writefile then
+    pcall(makefolder, "autoexec")
+    pcall(writefile, "autoexec/Asta_Halloween_core.lua", "pcall(function() loadstring(readfile('Asta_Halloween_core.lua'))() end)")
+end
+local fn, err = loadstring(SRC)
+if not fn then warn("[Asta] compile error: " .. tostring(err)) return end
+fn()
